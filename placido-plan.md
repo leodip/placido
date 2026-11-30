@@ -2773,3 +2773,9 @@ ran:
     waits for a live one before it nudges. Four steps of #903 were nudged for "no
     result file" while their lint, unit or integration gate ran. None did harm, but a
     nudge in the middle of a gate could start the gate again.
+- The notify command is told how long a step took (2026-11-30). The user asked for
+  "slice 1 done, it took 15 min" in what his Manager passes on. An event that ends
+  something now carries `took`, in seconds, counted from the event that began it
+  (`tell.BEGAN`): a slice from its first attempt, the review with the final gates
+  before it, CI from the wait, the last gates from their start, the run from its
+  start. An event that ends nothing (`pr.opened`, `notify`) carries none.

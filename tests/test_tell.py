@@ -7,6 +7,7 @@ import os
 import tempfile
 import time
 import unittest
+from datetime import datetime, timezone
 from pathlib import Path
 from unittest import mock
 
@@ -122,6 +123,39 @@ class Hooks(unittest.TestCase):
         self.assertEqual(sorted(item["event"] for item in told), ["notify", "pr.opened"])
         self.assertEqual({item["issue"] for item in told}, {"42-issue"})
         self.assertEqual({item["project"] for item in told}, {"proj"})
+
+    def test_an_event_that_ends_something_says_how_long_it_took(self):
+        at = iter(datetime(2026, 1, 1, 9, minute, tzinfo=timezone.utc) for minute in range(0, 60, 5))
+        run = runlog.Run(self.run_dir, clock=lambda: next(at))
+        run.event("run.start")  # 09:00
+        run.event("run.ready")  # 09:05
+        run.event("slice.start", slice=1)  # 09:10, an attempt that fails
+        run.event("slice.start", slice=1)  # 09:15
+        run.event("slice.start", slice=2)  # 09:20, out of order on purpose
+        sliced = run.event("slice.committed", slice=1)  # 09:25
+        other = run.event("slice.committed", slice=2)  # 09:30
+        ended = run.event("run.end", outcome="passed")  # 09:35
+        run.event("run.reopened", reason="CI turned red")  # 09:40
+        again = run.event("run.end", outcome="passed")  # 09:45
+        self.assertEqual(tell.took(self.run_dir, sliced), 900.0)  # from the slice's first attempt
+        self.assertEqual(tell.took(self.run_dir, other), 600.0)
+        self.assertEqual(tell.took(self.run_dir, ended), 2100.0)  # the whole run
+        self.assertEqual(tell.took(self.run_dir, again), 2700.0)  # still from its start
+        self.assertIsNone(tell.took(self.run_dir, {"event": "pr.opened", "ts": ended["ts"]}))  # it ends nothing
+        self.assertIsNone(tell.took(self.run_dir, {"event": "ci.result", "ts": ended["ts"]}))  # no wait was seen
+
+    def test_the_notify_command_is_told_how_long_a_step_took(self):
+        seen = self.tmp / "seen"
+        notify = self.script("tell", f"cat >> {seen}\n")
+        self.configure(f'[notify]\ncommand = "{notify}"\n')
+        at = iter(datetime(2026, 1, 1, 9, minute, tzinfo=timezone.utc) for minute in (0, 15))
+        run = runlog.Run(self.run_dir, clock=lambda: next(at))
+        run.event("slice.start", slice=1)
+        run.event("slice.committed", slice=1)
+        deadline = time.monotonic() + 5
+        while time.monotonic() < deadline and not (seen.is_file() and seen.read_text().strip()):
+            time.sleep(0.05)
+        self.assertEqual(json.loads(seen.read_text(encoding="utf-8"))["took"], 900.0)
 
     def test_a_notify_command_that_cannot_start_never_stops_an_event(self):
         self.configure('[notify]\ncommand = "/no/such/command"\n')
