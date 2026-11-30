@@ -2649,3 +2649,82 @@ ran:
     tells its notifier which of its two messages is the error.
   - The "Time spent" table (`report.stages`) went only into the pull-request-ready
     email, so it is removed with it.
+
+### 2026-11-29
+
+- Somebody else can stand in front of placido. Two commands in the user's own config
+  (`~/.config/placido/config.toml`) hook a run to outside programs, and placido knows
+  nothing of what they are (`placido/tell.py`):
+  - `[questions] command` answers an agent's question in the user's place. Every step's
+    prompt then tells the agent to write its question to a file and run
+    `placido ask <file>` instead of waiting for the user in its tab; the command gets
+    the question on standard input and prints the answer, or exits 3 while it is still
+    waiting (`placido/ask.py`).
+  - `[notify] command` is started with each milestone of a run as JSON on standard
+    input, and with whatever `alerts.notify` tells the user. Placido does not wait for
+    it, and a run never depends on it.
+  - The user runs these as two agents in another program, reachable from a phone: one
+    that answers by rules the user gave it and asks them only what is theirs, and one
+    that starts runs and passes on milestones. The coding agents stay in Herdr, in
+    their own native sessions, where the user can watch them.
+- A run starts from the base as origin has it. `placido start` fetches the base and
+  fast-forwards the local branch when it can; when it cannot (the checkout has
+  changes), it says by how many commits the base is behind. #958 was branched from a
+  local `main` two merges behind origin.
+- A pull request that conflicts with its base is not green. GitHub runs no workflow on
+  one, so only a review bot's check had concluded on #958, and placido called it
+  "CI green". The outcome is now `conflict`, and placido takes the base in: a merge,
+  never a rebase, since the branch is pushed and nothing is force-pushed. A clean merge
+  is committed as it is; one with conflicts goes to the fixer, which resolves it
+  keeping both sides, and the slice and final gates must pass before placido commits
+  it (`github.take_in_base`).
+
+### 2026-11-30
+
+- A run that has ended goes on again when its pull request is not done after all:
+  it conflicts with its base, because another pull request was merged first, or a
+  follow-up of it is not settled. `placido run` asks GitHub, logs `run.reopened`, and
+  delivers again (`github.unfinished`).
+- gh's answers are read from standard output alone (`proc.run_answer`). Under a coding
+  agent, gh writes hints for agents to standard error, and they landed in the middle
+  of an answer placido compared.
+- Follow-ups are settled by the run, in place of "placido files no issues"
+  (2026-10-02). The user: "Judge follow ups and I lean towards fixing them on the same
+  branch/pr specially if they are small. if they are too complicated / big / totally
+  out of scope then it's ok to file a new GH issue. but we need to reply/ give feedback
+  to Follow ups nonetheless". #958 had ended with a one-comment follow-up left drafted.
+  - Once CI is green and the review comments are answered, the review loop runs on the
+    follow-ups (`placido/settle.py`): the reviewer judges each one fix here, file or
+    skip; whoever answers for the user confirms the verdicts; the fixer builds the ones
+    to fix here; the reviewer verifies them.
+  - Placido files the rest, marks each outcome under its item in the follow-ups comment
+    (in the line the user's own skill looks for) and in the description, and answers
+    the review thread an item came from. CI and the reviewers then run on the new
+    commits.
+  - `[followups] settle = false` keeps the old behaviour; `passes` bounds the passes
+    that may fix; `repos` names other repositories placido may file in, and a
+    follow-up for one it may not file in is left for the user.
+- Every fix made after the pull request opens is verified once, a minor one too: the
+  loop on review comments, and the one on follow-ups, give round 1's fixes a verifying
+  round whatever their severity (`Loop._serious`). The user, 2026-11-29: whatever is
+  committed after the pull request opens is reviewed.
+- `placido merge` squash-merges a finished run's pull request, for the times the user
+  hands the merge over. It merges only when the run ended and passed, CI is green,
+  nothing conflicts, every review comment is answered, every follow-up is settled and
+  nothing is left for the user; otherwise it names everything in the way and merges
+  nothing (`placido/merge.py`). The merge stays the user's by default.
+- The last gates run last of all: after CI, the review comments and the follow-ups,
+  on the code the pull request ends with, and no longer before the push. #957 and
+  #958 each got commits after their browser suite had passed. Their outcome is kept
+  with the tree it was for, so they run again only on code they have not seen, and a
+  fix they needed is pushed and goes through CI and the reviewers too. The pull request
+  also opens some twenty minutes sooner.
+- `[gates] fix` names the gates a fix is checked with before placido commits it; left
+  out, the slice gates. It lets a project keep its slices to the build and the lint,
+  and run every test once in `final`, without leaving later fixes untested.
+- Each issue gets a Herdr workspace of its own, at the top of the sidebar, labelled
+  with the project and the issue's number (`goiabada #908`). Its first tab, `placido`,
+  is the shell placido runs in, and each step's agent gets a tab after it. Placido
+  makes the Git worktree itself now: `herdr worktree create` lists the workspace under
+  the repository's, which the user found confusing. The repository's workspace is no
+  longer placido's to name.

@@ -11,26 +11,31 @@ up where it stopped.
 
 Decided 2026-10-02: the body is written for the person reviewing the change (what it
 does, the decisions, what the review found), not the run's log, which stays in
-summary.md. Placido files no issues: every follow-up goes, drafted in full with the
-command that files it, into one comment on the pull request (placido/followups.py).
+summary.md. Every follow-up goes, drafted in full with the command that files it,
+into one comment on the pull request (placido/followups.py). Once CI has concluded
+and the review comments are answered, the run settles each one: it fixes it on the
+branch or files it, and marks what became of it (placido/settle.py, decided
+2026-11-30).
 """
 
 from __future__ import annotations
 
 import json
 import re
+import subprocess
 import tempfile
 import time
 from pathlib import Path
 from typing import Any, Callable
 
 from placido import checks, config, followups, implement, issues, prbody, runlog, spec, start, status, summary
-from placido.proc import Runner, run_command
+from placido.proc import Runner, run_answer, run_command
 
 ATTACH_SECONDS = 180  # how long CI may take to show its first check after a push
 POLL_SECONDS = 30
 PROGRESS_SECONDS = 60  # how often the live view says what CI is still running
 LOG_LINES = 400  # the tail of each failed job's log handed to the fixer
+BASE_MERGES = 2  # how often one wait for CI takes the base in, when the pull request conflicts with it
 JOB = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
 COMMENT_ID = re.compile(r"#issuecomment-(\d+)$")
 # The review threads of a pull request, each with its comments in order: the first
@@ -56,7 +61,7 @@ class GitHubError(RuntimeError):
 class GitHub:
     """The few gh and git calls delivery needs, against one repository."""
 
-    def __init__(self, repo: str, worktree: Path, run: Runner = run_command) -> None:
+    def __init__(self, repo: str, worktree: Path, run: Runner = run_answer) -> None:
         self.repo, self.worktree, self._run = repo, worktree, run
 
     def _call(self, *argv: str, timeout: float = 120) -> str:
@@ -91,6 +96,23 @@ class GitHub:
         return self._call(
             "gh", "pr", "view", str(number), "-R", self.repo, "--json", "headRefOid", "--jq", ".headRefOid",
         ).strip()
+
+    def conflicting(self, number: int) -> bool:
+        """Whether GitHub says the pull request conflicts with its base. It runs no
+        workflow on such a pull request, so its checks say nothing about the change."""
+
+        result = self._run(
+            ["gh", "pr", "view", str(number), "-R", self.repo, "--json", "mergeable", "--jq", ".mergeable"], timeout=120,
+        )
+        return result.code == 0 and result.out.strip() == "CONFLICTING"
+
+    def is_open(self, number: int) -> bool:
+        """Whether the pull request is open: neither merged nor closed."""
+
+        result = self._run(
+            ["gh", "pr", "view", str(number), "-R", self.repo, "--json", "state", "--jq", ".state"], timeout=120,
+        )
+        return result.code == 0 and result.out.strip() == "OPEN"
 
     def checks(self, number: int) -> list[dict[str, Any]]:
         """The pull request's checks; empty before CI has attached any."""
@@ -180,6 +202,25 @@ class GitHub:
             "-F", f"body=@{body}", "--jq", ".html_url",
         )
 
+    def merge(self, number: int) -> None:
+        """Squash-merge the pull request, as the repository's settings word the commit."""
+
+        self._call("gh", "pr", "merge", str(number), "-R", self.repo, "--squash", timeout=300)
+
+    def labels(self, repo: str) -> set[str]:
+        """The names of a repository's labels."""
+
+        out = self._call("gh", "label", "list", "-R", repo, "--limit", "500", "--json", "name", "--jq", ".[].name")
+        return {line.strip() for line in out.splitlines() if line.strip()}
+
+    def file_issue(self, repo: str, title: str, labels: list[str], body: Path) -> str:
+        """File an issue; its URL."""
+
+        argv = ["gh", "issue", "create", "-R", repo, "--title", title, "--body-file", str(body)]
+        for label in labels:
+            argv += ["--label", label]
+        return _url(self._call(*argv), "issues")
+
     def rerun_failed(self, failed: list[dict[str, Any]]) -> list[str]:
         """Run the failed jobs again, in the GitHub Actions runs behind the failed checks;
         those runs' ids. A check from elsewhere, such as a review bot's, has no run."""
@@ -221,7 +262,8 @@ def deliver(
     once CI has concluded, red or not: a reviewer's comments do not wait on CI, and a
     failure placido could not fix is no reason to leave them (#869, 2026-11-20).
     Returns "local" without a GitHub remote, else the CI outcome: "green", "red",
-    "none" (no checks), or "pending" (still running when ci_wait ran out); or
+    "none" (no checks), "pending" (still running when ci_wait ran out), or "conflict"
+    (the pull request conflicts with its base, so GitHub ran no workflow on it); or
     "comments-failed" when answering the review comments failed."""
 
     run = ctx.run
@@ -252,11 +294,61 @@ def deliver(
 
     outcome = ci()
     if outcome != "pending":
-        from placido import comments
+        from placido import comments, settle
 
         outcome = comments.answer(ctx, github, number, branch, ci, outcome, sleep)
+        outcome = settle.settle(ctx, github, number, branch, ci, outcome, sleep)
     github.edit_pr(number, _body(run.path))
     return outcome
+
+
+def unfinished(ctx: "driver.Context", github: GitHub | None = None) -> str:  # noqa: F821
+    """Why a run that has ended must deliver once more, or "" when it need not: its pull
+    request is open and conflicts with its base. The base moves after a run ends, when
+    another pull request is merged first; GitHub then runs no CI on this one, and it
+    cannot be merged, so the run's "green" no longer says anything (#958, 2026-11-30)."""
+
+    run = ctx.run
+    opened = runlog.last_event(run.path, "pr.opened")
+    if not opened:
+        return ""
+    record = runlog.read_record(run.path)
+    if github is None:
+        repo = start.origin_repo(Path(record.get("repo") or ctx.worktree))
+        if repo is None:
+            return ""
+        github = GitHub(repo, ctx.worktree)
+    number = int(opened["number"])
+    if not github.is_open(number):
+        return ""
+    if github.conflicting(number):
+        return f"pull request #{number} conflicts with {record.get('base') or ctx.settings.base}"
+    from placido import settle
+
+    left = settle.unsettled(ctx)
+    if left:
+        return f"{left} follow-up{'s' if left != 1 else ''} of pull request #{number} {'are' if left != 1 else 'is'} not settled"
+    return ""
+
+
+def refresh_body(ctx: "driver.Context", github: GitHub | None = None) -> None:  # noqa: F821
+    """Write the pull request's description again, when there is one: the last gates ran
+    after it was written, and it says how they went. A failure to write it is logged,
+    and the run goes on."""
+
+    run = ctx.run
+    opened = runlog.last_event(run.path, "pr.opened")
+    if not opened:
+        return
+    try:
+        if github is None:
+            repo = start.origin_repo(Path(runlog.read_record(run.path).get("repo") or ctx.worktree))
+            if repo is None:
+                return
+            github = GitHub(repo, ctx.worktree)
+        github.edit_pr(int(opened["number"]), _body(run.path))
+    except GitHubError as error:
+        run.event("github.warning", error=str(error)[-300:])
 
 
 def await_ci(
@@ -275,7 +367,7 @@ def await_ci(
 
     run = ctx.run
     outcome = "none"
-    fixes, waits, reran = 0, 0, False
+    fixes, waits, reran, merges = 0, 0, False, 0
     stale: dict[tuple[str, str], str] = {}
     while True:
         waits += 1
@@ -286,7 +378,18 @@ def await_ci(
             github, number, head, ctx.settings.ci_wait, sleep, clock, _progress(run, f"CI on #{number}"),
             stale=stale,
         )
+        if outcome in ("green", "none") and github.conflicting(number):
+            # Decided 2026-11-29: #958 ended "green" with no CI run at all. Its branch came
+            # from a base two merges behind origin, so it conflicted, GitHub ran no workflow,
+            # and the review bot's check alone had concluded.
+            outcome = "conflict"
         run.event("ci.result", outcome=outcome, attempt=waits, failed=[c.get("name") for c in failed])
+        if outcome == "conflict" and merges < BASE_MERGES:
+            merges += 1
+            if take_in_base(ctx, fixer):
+                github.push(branch)
+                run.event("github.pushed", branch=branch, commit=implement.git(ctx.worktree, "rev-parse", "HEAD"))
+                continue
         if outcome != "red" or fixes == checks.MAX_FIXES:
             break
         fixes += 1
@@ -310,6 +413,104 @@ def await_ci(
             for c in failed if (found := JOB.search(str(c.get("link") or ""))) and found.group(1) in runs
         }
     return outcome
+
+
+def take_in_base(ctx: "driver.Context", fixer: Any) -> bool:  # noqa: F821
+    """Merge the base, as origin has it, into the run's branch, so its pull request no
+    longer conflicts; True once the merge is committed. Decided with the user on
+    2026-11-29: a merge, never a rebase, since the branch is pushed and nothing is ever
+    force-pushed, and the pull request is squashed in the end. A merge with no conflict is
+    committed as it is, and CI checks it. One with conflicts is left open in the worktree
+    for the fixer, which resolves it keeping both sides; its gates must pass before it
+    is committed. A merge that cannot be finished is aborted, and the worktree is as it
+    was."""
+
+    run, worktree = ctx.run, ctx.worktree
+    base = str(runlog.read_record(run.path).get("base") or ctx.settings.base)
+    target = f"origin/{base}"
+
+    def git(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(worktree), *args], capture_output=True, text=True)
+
+    def give_up(why: str) -> bool:
+        if git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+            git("merge", "--abort")
+        run.event("base.merge_failed", base=base, error=why[-300:])
+        return False
+
+    fetched = git("fetch", "-q", "origin", base)
+    if fetched.returncode != 0:
+        return give_up((fetched.stderr or fetched.stdout).strip())
+    gained = git("log", "--oneline", f"HEAD..{target}").stdout.strip()
+    if not gained:
+        return give_up(f"{target} has nothing this branch lacks, yet GitHub reports a conflict")
+    merged = git("merge", "--no-commit", "--no-ff", target)
+    conflicts = git("diff", "--name-only", "--diff-filter=U").stdout.split()
+    seen = sum(1 for e in runlog.read_events(run.path) if e.get("event") == "base.merge") + 1
+    run.event("base.merge", base=base, commits=len(gained.splitlines()), conflicts=conflicts)
+    if not conflicts:
+        if git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode != 0:
+            return give_up((merged.stderr or merged.stdout).strip() or "git merge made no merge")
+        text = f"Merge {target} into {git('rev-parse', '--abbrev-ref', 'HEAD').stdout.strip()}\n\n" \
+               f"Placido-Run: {run.path.parent.name}/{run.path.name}\n"
+        done = subprocess.run(["git", "-C", str(worktree), "commit", "-q", "-F", "-"], input=text,
+                              capture_output=True, text=True)
+        if done.returncode != 0:
+            return give_up((done.stderr or done.stdout).strip())
+        run.event("base.merged", base=base, commit=implement.git(worktree, "rev-parse", "HEAD"), conflicts=[])
+        return True
+    folder = run.path / "base-merge" / str(seen)
+    folder.mkdir(parents=True, exist_ok=True)
+    notes = folder / "conflicts.md"
+    notes.write_text("\n".join([
+        f"# Merging {base} into this branch left conflicts",
+        "",
+        f"`{target}` has moved since this branch began: other pull requests were merged into it. The pull",
+        "request of this branch conflicts with it, so GitHub runs no CI on it. Placido has started the merge",
+        f"(`git merge --no-commit --no-ff {target}`), and it is open in the worktree: each file below holds both",
+        "sides between conflict markers.",
+        "",
+        "## Files with conflicts",
+        "",
+        *[f"- `{name}`" for name in conflicts],
+        "",
+        f"## What {base} gained",
+        "",
+        "Each line is a commit this branch lacks; it names its pull request, whose description says what it",
+        f"decided (`gh pr view <number>`), and `git show <commit>` shows what it changed.",
+        "",
+        *[f"- {line}" for line in gained.splitlines()],
+        "",
+        "## How to resolve",
+        "",
+        "- **Understand both sides before you touch a conflict.** This side is the change: its agreement and",
+        f"  decisions say what it decided. The other side is what {base} gained.",
+        "- **Keep both.** A resolution carries what this change decided and what the other side brought. Never",
+        "  drop the other side's code or tests to make a conflict go away, and never undo a decision of this",
+        "  change. Look past the marked lines: code that merged with no conflict may still disagree with the",
+        "  other side, such as a function one side renamed and the other calls.",
+        "- **Leave no conflict marker,** and finish the merge in the files only. Do not commit, and never run",
+        "  `git merge --abort`, `git rebase`, `git reset`, or `git checkout` of a branch: placido commits the",
+        "  merge once your result is written and the checks pass.",
+        f"- **Your result's first line** is `Merge {base}: <the gist>`. Its body says, for each conflict, what each",
+        "  side wanted and how the resolution keeps both.",
+        "- A result of `No code changes` is not possible here: the conflicts must be resolved.",
+        "",
+    ]), encoding="utf-8")
+    gates = list(dict.fromkeys((*ctx.settings.slice_gates, *ctx.settings.final_gates)))
+    try:
+        fixed = checks.fix(ctx, fixer, f"the merge of {base} into this branch, which has conflicts", [notes], gates,
+                           f"base-merge-{seen}")
+    except implement.ImplementError as error:
+        return give_up(str(error))
+    left = git("grep", "-lE", "^(<<<<<<<|>>>>>>>) ", "--", *conflicts).stdout.split() if fixed else []
+    if not fixed or git("rev-parse", "-q", "--verify", "MERGE_HEAD").returncode == 0:
+        return give_up("the fixer did not finish the merge")
+    if left:
+        run.event("base.merge_failed", base=base, error=f"conflict markers were committed in {', '.join(left)}")
+        return False
+    run.event("base.merged", base=base, commit=implement.git(worktree, "rev-parse", "HEAD"), conflicts=conflicts)
+    return True
 
 
 def _rerun(run: runlog.Run, github: GitHub, failed: list[dict[str, Any]]) -> list[str]:
@@ -542,6 +743,33 @@ def update_follow_ups(github: GitHub, run: runlog.Run, pr_number: int) -> dict[s
         if found.key and holder is not None:
             numbers[found.key] = (n, str(holder["url"]))
     return numbers
+
+
+def mark_follow_ups(github: GitHub, run: runlog.Run, pr_number: int) -> None:
+    """Say on each follow-ups comment what became of the follow-ups the run settled
+    (placido/settle.py): the outcome goes under each item's heading, in the comment as
+    it reads now, so an edit someone made stays. A comment that read as placido last
+    wrote it is still placido's afterwards."""
+
+    drafts = followups.all_drafts(run.path)
+    done = followups.outcomes(run.path)
+    settled = {n: done[followups.ident(found)] for n, found in enumerate(drafts, 1) if followups.ident(found) in done}
+    if not settled:
+        return
+    for entry in follow_ups_shown(run.path):
+        url = str(entry["url"])
+        now = github.comment_body(url)
+        if now is None:
+            continue
+        marked = followups.mark(now.replace("\r\n", "\n"), settled)
+        if _plain(marked) == _plain(now):
+            continue
+        written = run.path / ("followups-comment.md" if not entry["start"] else f"followups-comment-{entry['start'] + 1}.md")
+        ours = written.is_file() and _plain(now) == _plain(written.read_text(encoding="utf-8"))
+        body = written if ours else run.path / "followups-comment.marked.md"
+        body.write_text(marked if marked.endswith("\n") else marked + "\n", encoding="utf-8")
+        github.edit_comment(url, body)
+        run.event("followups.marked", url=url, settled=len(settled))
 
 
 def _plain(text: str) -> str:

@@ -25,8 +25,8 @@ bot's comments look like goes in the project's notes for this stage,
 
 Decided with the user 2026-11-14: what is valid is fixed in this pull request unless
 it is big or needs a decision of theirs; what is left out becomes a follow-up drafted
-in the follow-ups comment, never a filed issue (placido files none, decided
-2026-10-02); and the run never stops to ask, so a comment only the user can settle is
+in the follow-ups comment, which the run settles once the comments are answered
+(placido/settle.py, decided 2026-11-30); and the run never stops to ask, so a comment only the user can settle is
 left for them, which its reply says, and they are told.
 """
 
@@ -314,6 +314,14 @@ class Loop(review.Loop):
     def _judged_words(self) -> str:
         return "a dispute or a deferral"
 
+    def _serious(self, round_: int, open_findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """Round 1's findings are the comments that hold, and what answers them is verified
+        once, a minor one too: the pull request is open, and no review saw that code (the
+        user, 2026-11-29: whatever is committed after the pull request opens is reviewed).
+        The later rounds are a review's, which a fix of minor findings ends."""
+
+        return list(open_findings) if round_ == 1 else super()._serious(round_, open_findings)
+
     def _leave_out(self, round_: int, open_findings: list[dict[str, Any]]) -> str:
         """After the first `passes`, a pass fixes only when its comments bring a blocking
         or significant finding, and after `max_passes` not at all."""
@@ -457,8 +465,9 @@ def left_out(comments: list[Comment], account: review.Review, pass_: int) -> lis
     ]
 
 
-def reply(answer: Answer, numbers: dict[str, tuple[int, str]], short: Callable[[str], str]) -> str:
-    """The reply on an answer's comment: every comment gets one (decided 2026-11-19)."""
+def reply(answer: Answer, numbers: dict[str, tuple[int, str]], short: Callable[[str], str], settles: bool = False) -> str:
+    """The reply on an answer's comment: every comment gets one (decided 2026-11-19).
+    With settles, the run fixes or files its follow-ups itself (placido/settle.py)."""
 
     text = _sentence(answer.text)
     if answer.outcome == "fixed":
@@ -467,8 +476,8 @@ def reply(answer: Answer, numbers: dict[str, tuple[int, str]], short: Callable[[
         return f"Not changed. {text}"
     if answer.outcome == "follow-up":
         where = numbers.get(answer.key)
-        drafted = (f" It is drafted as follow-up {where[0]} in [the follow-ups comment]({where[1]}), for the"
-                   " maintainer to fix or file." if where else "")
+        after = ", which will say whether it is fixed here or filed." if settles else ", for the maintainer to fix or file."
+        drafted = f" It is drafted as follow-up {where[0]} in [the follow-ups comment]({where[1]}){after}" if where else ""
         return f"Left out of this pull request. {text}{drafted}"
     return f"Left for the maintainer to decide. {text}"
 
@@ -478,13 +487,14 @@ def _sentence(text: str) -> str:
     return text if not text or text[-1] in ".!?)`" else text + "."
 
 
-def texts_comment(answers: list[Answer], numbers: dict[str, tuple[int, str]], short: Callable[[str], str]) -> str:
+def texts_comment(answers: list[Answer], numbers: dict[str, tuple[int, str]], short: Callable[[str], str],
+                  settles: bool = False) -> str:
     """One pull request comment answering the comments found in reviews' text, which
     have no thread to reply on; empty when there is none to answer."""
 
     lines: list[str] = []
     for answer in answers:
-        text = reply(answer, numbers, short)
+        text = reply(answer, numbers, short, settles)
         if answer.source.startswith("B") and text:
             lines.append(f"- **{answer.title}** ([{answer.author}'s review]({answer.url})): {text}")
     if not lines:
@@ -632,15 +642,16 @@ def _reply(
 
     folder = run.path / "comments" / str(pass_) / "replies"
     folder.mkdir(parents=True, exist_ok=True)
+    settles = ctx.settings.followups.settle
     for item in answers:
-        text = reply(item, numbers, short)
+        text = reply(item, numbers, short, settles)
         if not item.source.startswith("T") or (pass_, item.source) in posted:
             continue
         body = folder / f"{item.source}.md"
         body.write_text(text + "\n", encoding="utf-8")
         url = hub.reply(number, item.comment, body)
         run.event("comments.replied", **{"pass": pass_}, source=item.source, comment=item.comment, url=url)
-    text = texts_comment(answers, numbers, short)
+    text = texts_comment(answers, numbers, short, settles)
     if text and (pass_, "B") not in posted:
         body = folder / "texts.md"
         body.write_text(text, encoding="utf-8")

@@ -46,6 +46,23 @@ def run_command(argv: list[str], timeout: float | None = 30) -> Result:
     return Result(done.returncode, (done.stdout + done.stderr).strip())
 
 
+def run_answer(argv: list[str], timeout: float | None = 30) -> Result:
+    """As run_command, for a command whose output is read as its answer: what it wrote
+    to standard output alone when it succeeded, and everything when it failed. gh writes
+    hints for coding agents to standard error when it finds itself under one, and they
+    landed in the middle of an answer (#958, 2026-11-30)."""
+
+    try:
+        done = subprocess.run(argv, capture_output=True, text=True, timeout=timeout)
+    except FileNotFoundError:
+        return Result(127, f"{argv[0]}: not found")
+    except subprocess.TimeoutExpired:
+        return Result(TIMED_OUT, f"{' '.join(argv)}: timed out after {timeout:g}s")
+    except OSError as error:
+        return Result(126, f"{argv[0]}: {error}")
+    return Result(done.returncode, (done.stdout if done.returncode == 0 else done.stdout + done.stderr).strip())
+
+
 def last_line(log: Path) -> str:
     """The last line a command wrote to its log, plain and short; "" when none. It says
     what a long command is doing, such as waiting on a lock another run holds."""

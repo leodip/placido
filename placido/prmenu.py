@@ -48,7 +48,7 @@ from placido.pr import Context, PRStop, Round
 NO_CHANGES = "No code changes"
 PUSH_URL = "https://github.com/{repo}.git"  # where the contributor's branch is pushed to
 RESOLUTIONS = ("fixed", "disputed")
-# The last gates run before the push, as in an issue run, so a failing one stops the
+# The last gates run before the push, here, so a failing one stops the
 # push, the post, and the merge picked with it.
 ORDER = ("fix", "review", "last", "push", "post", "ci", "merge", "ask")
 # How long a push waits for GitHub to show the pull request at the commit pushed: it takes

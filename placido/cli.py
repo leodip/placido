@@ -11,9 +11,11 @@ import sys
 from datetime import datetime
 from pathlib import Path
 
-from placido import __version__, checks, comments, config, doctor, driver, followups, gate, github, implement, issues, mutate, pr, pragents, prgh, prmenu, report, review, runlog, spec, start, status, step, summary, vet
+from placido import __version__, ask, checks, comments, config, doctor, driver, followups, gate, github, implement, issues, mutate, pr, pragents, prgh, prmenu, report, review, runlog, spec, start, status, step, summary, vet
 from placido import close as closing
 from placido import retro as retrospect
+from placido import merge as merging
+from placido import settle
 from placido.herdr import Herdr, HerdrError
 
 
@@ -372,10 +374,16 @@ def cmd_run(args: argparse.Namespace) -> int:
                 return 0
             done = runlog.last_event(ctx.run.path, "review.done")
             if done:
+                delivered = done.get("outcome") in ("passed", "escalated")
                 if runlog.last_event(ctx.run.path, "run.end"):
-                    _summarize(ctx)
-                    return 0
-                if done.get("outcome") in ("passed", "escalated"):  # stopped while delivering
+                    why = github.unfinished(ctx) if delivered else ""
+                    if not why:
+                        _summarize(ctx)
+                        return 0
+                    # The run ended, and its pull request is not done after all: deliver again.
+                    ctx.run.event("run.reopened", reason=why)
+                    print(f"\nplacido: {why}; delivering again.")
+                if delivered:  # stopped while delivering, or reopened
                     return _deliver(ctx, done["outcome"])
             return _review(ctx, ctx.settings.roles["review"].agent)
     except driver.RunError as error:
@@ -432,40 +440,77 @@ def _review(ctx: driver.Context, reviewer: config.AgentSpec) -> int:
     return _deliver(ctx, account.outcome)
 
 
-def _deliver(ctx: driver.Context, outcome: str) -> int:
-    """Hand the reviewed change over: run the last gates, push it and open the pull
-    request, wait for CI, answer the review comments the project names reviewers for,
-    on red CI too, then end the run. Its work is done once CI is green, or there is no
-    CI or GitHub; what is left (trying the branch, merging, escalations, comments left
-    for the user, last gates that still fail) is the user's."""
+LAST_ROUNDS = 3  # how often one delivery runs the last gates, each time on code they had not seen
 
-    last = checks.last_gates(ctx, ctx.settings.roles["fix"].agent)
-    followups.draft(ctx, ctx.settings.roles["fix"].agent)
-    try:
-        ci = github.deliver(ctx, ctx.settings.roles["fix"].agent)
-    except github.GitHubError as error:
-        ctx.run.event("github.failed", error=str(error))
-        driver.show(ctx, status.STOPPED, "GitHub failed")
-        driver.notify(ctx, "delivery to GitHub failed", f"{str(error)[:160]}; run placido run again to retry",
-                      mail=True)
-        _summarize(ctx)
-        print(f"placido: {error}\nFix it, then run placido run again to retry.", file=sys.stderr)
-        return 1
-    pr = (runlog.last_event(ctx.run.path, "pr.opened") or {}).get("url", "")
-    if ci == comments.FAILED:
-        driver.show(ctx, status.STOPPED, "answering the review comments failed")
-        driver.notify(ctx, "answering the review comments failed",
-                      f"{pr}; run placido run again to resume; see {ctx.run.path / 'steps'}", mail=True)
-        _summarize(ctx)
-        print(f"\nplacido: answering the review comments on {pr} failed; run placido run again to resume.",
-              file=sys.stderr)
-        return 1
-    if ci in ("red", "pending"):
-        driver.show(ctx, status.STOPPED if ci == "red" else status.WAITING, f"CI {ci} on the pull request")
-        driver.notify(ctx, f"CI is {ci}", f"{pr}; run placido run again to retry", mail=ci == "red")
-        _summarize(ctx)
-        print(f"\nplacido: CI is {ci} on {pr}; run placido run again once it is sorted.", file=sys.stderr)
-        return 1
+
+def _deliver(ctx: driver.Context, outcome: str) -> int:
+    """Hand the reviewed change over: push it and open the pull request, wait for CI,
+    answer the review comments the project names reviewers for, settle the follow-ups,
+    and then, last of all, run the last gates on the code all that left; what they fix
+    is delivered the same way, and they run again only on code they have not seen
+    (decided 2026-11-30). Then end the run. Its work is done once CI is green, or there
+    is no CI or GitHub; what is left (trying the branch, merging, escalations, comments
+    left for the user, last gates that still fail) is the user's."""
+
+    fixer = ctx.settings.roles["fix"].agent
+    followups.draft(ctx, fixer)
+    rounds = 0
+    while True:
+        rounds += 1
+        try:
+            ci = github.deliver(ctx, fixer)
+        except github.GitHubError as error:
+            ctx.run.event("github.failed", error=str(error))
+            driver.show(ctx, status.STOPPED, "GitHub failed")
+            driver.notify(ctx, "delivery to GitHub failed", f"{str(error)[:160]}; run placido run again to retry",
+                          mail=True)
+            _summarize(ctx)
+            print(f"placido: {error}\nFix it, then run placido run again to retry.", file=sys.stderr)
+            return 1
+        pr = (runlog.last_event(ctx.run.path, "pr.opened") or {}).get("url", "")
+        if ci == comments.FAILED:
+            driver.show(ctx, status.STOPPED, "answering the review comments failed")
+            driver.notify(ctx, "answering the review comments failed",
+                          f"{pr}; run placido run again to resume; see {ctx.run.path / 'steps'}", mail=True)
+            _summarize(ctx)
+            print(f"\nplacido: answering the review comments on {pr} failed; run placido run again to resume.",
+                  file=sys.stderr)
+            return 1
+        if ci == settle.FAILED:
+            driver.show(ctx, status.STOPPED, "settling the follow-ups failed")
+            driver.notify(ctx, "settling the follow-ups failed",
+                          f"{pr}; run placido run again to resume; see {ctx.run.path / 'steps'}", mail=True)
+            _summarize(ctx)
+            print(f"\nplacido: settling the follow-ups of {pr} failed; run placido run again to resume.",
+                  file=sys.stderr)
+            return 1
+        if ci == "conflict":
+            base = ctx.settings.base
+            driver.show(ctx, status.STOPPED, f"the pull request conflicts with {base}")
+            driver.notify(ctx, f"the pull request conflicts with {base}",
+                          f"{pr}; CI did not run on it. Merge {base} into the branch and resolve the conflicts,"
+                          " then run placido run again", mail=True)
+            _summarize(ctx)
+            print(f"\nplacido: {pr} conflicts with {base}, so CI did not run; merge {base} into the branch, resolve"
+                  " the conflicts, and run placido run again.", file=sys.stderr)
+            return 1
+        if ci in ("red", "pending"):
+            driver.show(ctx, status.STOPPED if ci == "red" else status.WAITING, f"CI {ci} on the pull request")
+            driver.notify(ctx, f"CI is {ci}", f"{pr}; run placido run again to retry", mail=ci == "red")
+            _summarize(ctx)
+            print(f"\nplacido: CI is {ci} on {pr}; run placido run again once it is sorted.", file=sys.stderr)
+            return 1
+        head = implement.git(ctx.worktree, "rev-parse", "HEAD")
+        if rounds > LAST_ROUNDS:
+            # The last gates' fixes keep bringing changes they have not seen: stop, and say so.
+            last = checks.last_outcome(ctx) or "failed"
+            break
+        last = checks.last_gates(ctx, fixer)
+        if implement.git(ctx.worktree, "rev-parse", "HEAD") == head:
+            break
+        # The last gates needed a fix, which is committed: push it, so CI and the reviewers see it too.
+    if last != "none":
+        github.refresh_body(ctx)
     failing = last == "failed"
     ctx.run.event("run.end", outcome=outcome, ci=ci, pr=pr or None, **({"last_gates": last} if failing else {}))
     if outcome == "escalated":
@@ -549,6 +594,42 @@ def cmd_retro(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_merge(args: argparse.Namespace) -> int:
+    """Squash-merge a finished run's pull request, or say what is in the way."""
+
+    try:
+        root = start.project_root(Path.cwd())
+        settings = config.load(config.find_config(root))
+        runs_root = runlog.runs_dir()
+        if args.run:
+            path = runlog.resolve_run(args.run, runs_root)
+        elif args.issue:
+            path = start.find_run(root, runs_root, args.issue, unready=True)
+        else:
+            path = start.select_run(Path.cwd(), runs_root, unready=True)
+    except (start.StartError, config.ConfigError) as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    repo = start.origin_repo(root)
+    if repo is None:
+        print("placido: this project has no GitHub remote, so there is no pull request to merge", file=sys.stderr)
+        return 1
+    hub = github.GitHub(repo, root)
+    try:
+        found = merging.problems(path, settings, hub)
+        if found:
+            print(f"placido: not merged; {path.parent.name} is not ready:", file=sys.stderr)
+            for problem in found:
+                print(f"- {problem}", file=sys.stderr)
+            return 1
+        url = merging.merge(runlog.Run(path, echo=sys.stdout), hub)
+    except github.GitHubError as error:
+        print(f"placido: not merged: {error}", file=sys.stderr)
+        return 1
+    print(f"\nmerged {url}, squashed. Now run: placido close {path.parent.name}")
+    return 0
+
+
 def cmd_close(args: argparse.Namespace) -> int:
     """Clean up an issue: teardown, its worktree and workspace, then the base pulled and
     the branch deleted once its work is merged."""
@@ -629,6 +710,10 @@ def cmd_mutate(args: argparse.Namespace) -> int:
 
 def cmd_gate(args: argparse.Namespace) -> int:
     return gate.main(args.words)
+
+
+def cmd_ask(args: argparse.Namespace) -> int:
+    return ask.main(args.file)
 
 
 def pr_number(text: str) -> int | None:
@@ -895,6 +980,12 @@ def build_parser() -> argparse.ArgumentParser:
     contrib.add_argument("--here", action="store_true",
                          help="go on in this terminal, not in the pull request's own Herdr workspace")
     contrib.set_defaults(func=cmd_pr)
+    land = commands.add_parser(
+        "merge", help="squash-merge a finished run's pull request, or say what is in the way"
+    )
+    land.add_argument("issue", nargs="?", help="the issue, in full or by a unique prefix (default: this worktree's)")
+    land.add_argument("--run", help="a run as `placido runs` lists it")
+    land.set_defaults(func=cmd_merge)
     shut = commands.add_parser(
         "close", help="clean up an issue: teardown, worktree, workspace (the branch stays)"
     )
@@ -929,6 +1020,11 @@ def build_parser() -> argparse.ArgumentParser:
         "words", nargs=argparse.REMAINDER, help="the gate as the prompt lists it, such as: data mysql"
     )
     runner.set_defaults(func=cmd_gate)
+    asker = commands.add_parser(
+        "ask", help="in a placido step: send a question to the user's answer command, and print the answer"
+    )
+    asker.add_argument("file", help="a file holding one question, with its options and a recommendation")
+    asker.set_defaults(func=cmd_ask)
     show = commands.add_parser("config", help="show the resolved configuration and agent commands")
     show.add_argument("--project", help="a folder in the project (default: the current folder)")
     show.set_defaults(func=cmd_config)

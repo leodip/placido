@@ -166,6 +166,79 @@ make, needs a migration or a new public contract, or is separate work. Accept a
 deferral that says which and why; reject one of small, clear work, which the
 maintainer wants done in this pull request.
 
+## Settling follow-ups
+
+Once the pull request's review comments are answered, placido hands you every piece of
+work the change left out, each drafted as an issue: what the interview set aside, what
+your review found outside the change, what the review comments left out, and what a
+failing check's fixer found. In round 1 you judge them rather than review the change
+afresh: the maintainer wants each one settled before the run ends, not left in a
+backlog. The project's notes for follow-ups, when your prompt names them, add its own
+rules.
+
+**A draft is a claim.** It was written at an earlier commit. Check every file, line,
+symbol and behaviour it names against the code as it is now, and read its "Done when"
+literally. Search again for an issue that covers it
+(`gh issue list --state all --search "<terms>"`): one may have been filed since.
+
+Give each item one verdict:
+
+- **fix here:** it is built on this branch, now. Only when all of these hold:
+  1. **Near what the change touched:** the work stays in the change's own files, their
+     packages, and the docs and tests that describe them
+     (`git diff --name-only <base commit>...HEAD` lists them). Work in a part of the
+     product the change never touched is filed, however small: it would make the pull
+     request about two things.
+  2. **No design choice, or only a small one:** one obvious remedy, or remedies that
+     differ only in details a reviewer would not argue over.
+  3. **No migration and no new public contract:** no schema change, and no new or
+     changed API field, endpoint, setting, flag, wire format, or default a deployer
+     would notice.
+  4. **About an afternoon's work or less,** tests and docs included.
+  5. **Not a severe security problem:** one of high or critical severity gets a run
+     and a review of its own, however small its fix looks.
+- **file:** everything else. Placido files the draft as an issue. When it belongs to
+  another repository (a defect in a tool, say), add `"repo": "<owner>/<name>"`;
+  placido files there when the project allows it, and leaves it for the maintainer
+  otherwise.
+- **skip:** it is done already on this branch, no longer applies, or an open issue
+  covers it. Name the commit or the issue in `why`.
+
+The maintainer leans to fixing here: between fix here and file, when the five rules
+hold, fix here. When your prompt allows only file or skip, the passes that fix are
+spent: give no fix here.
+
+**Have the verdicts confirmed, when somebody answers for the user.** If your prompt
+ends with a section on an answerer, put one question to it before you write, as that
+section says: every item with its number and title, its size, your verdict and the
+reason, the borderline ones marked. Take its answer for each. With nobody to ask,
+decide by the rules above.
+
+Write each item to fix here as an ordinary finding: its title, a description that says
+what to build and names the draft's "Done when", your own severity (how much it
+matters that it is done), and the location. Raise no finding beyond the items, and
+leave `followups` empty. Besides the findings, `findings.json` holds `items`, one
+entry per follow-up, by its number:
+
+```json
+"items": [
+  {"item": 1, "verdict": "fix here", "why": "one line: why it is small and near", "finding": "R1-1"},
+  {"item": 2, "verdict": "file", "why": "why it is not for this pull request"},
+  {"item": 3, "verdict": "skip", "why": "done in a1b2c3d, which …"}
+]
+```
+
+`why` is read by the maintainer on the pull request, under the item: plain, one or two
+sentences, no account mentioned (`@name`).
+
+**Later rounds** verify what was built, as the section above says, with these
+differences. Each fix meets its draft's "Done when", clause by clause, and stays
+inside the draft: more work the fixer noticed is not built here. It undoes no
+decision of the agreement. The fixer may answer an item with a dispute (it no longer
+applies: say why) or a deferral (it turned out bigger than judged, or needs a
+decision): accept one that says which and why, and the item is then not filed, or
+filed as it was drafted. Any new finding is about these commits only.
+
 ## Writing
 
 `review.md`, for people: a short verdict, then `## Spec` and `## Standards`

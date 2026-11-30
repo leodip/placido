@@ -75,3 +75,14 @@ class RunShellTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class RunAnswerTest(unittest.TestCase):
+    def test_a_success_answers_with_standard_output_alone(self):
+        result = proc.run_answer(["sh", "-c", "echo hint: for agents >&2; echo OPEN"])
+        self.assertEqual((result.code, result.out), (0, "OPEN"))
+
+    def test_a_failure_keeps_what_it_said_on_both(self):
+        result = proc.run_answer(["sh", "-c", "echo partly; echo it broke >&2; exit 3"])
+        self.assertEqual(result.code, 3)
+        self.assertIn("it broke", result.out)

@@ -41,8 +41,8 @@ def build(run_dir: Path, folded: list[int]) -> str:
     if ci and ci.get("outcome") in CI_WORDS:
         failed = f" ({', '.join(ci.get('failed') or [])})" if ci.get("failed") else ""
         lines += [f"> **{CI_WORDS[ci['outcome']]}{failed}.**", ""]
-    last = next((e for e in reversed(events) if e.get("event") == "last_gates.gave_up"), None)
-    if last:
+    last = next((e for e in reversed(events) if e.get("event") in ("last_gates.gave_up", "last_gates.passed")), None)
+    if last and last["event"] == "last_gates.gave_up":  # their latest outcome: a later pass clears an earlier failure
         failed = f" ({', '.join(last.get('gates') or [])})" if last.get("gates") else ""
         why = checks.outside(run_dir, "the last gates")
         lines += [f"> **{LAST_GATES_FAIL}{failed}.**" + (f" Nothing in this change causes it: {why}" if why else ""), ""]
@@ -258,6 +258,26 @@ def review_comments(events: list[dict[str, Any]], level: str = "##") -> list[str
     return lines + [""]
 
 
+def _settled(events: list[dict[str, Any]]) -> str:
+    """What became of the follow-ups the run settled (placido/settle.py), in a sentence."""
+
+    ended = [e for e in events if e.get("event") == "settle.outcome"]
+    parts = []
+    fixed = [str(e.get("commit") or "")[:7] for e in ended if e.get("outcome") == "fixed"]
+    if fixed:
+        parts.append(f"{len(fixed)} fixed in this pull request ({', '.join(dict.fromkeys(c for c in fixed if c))})")
+    filed = [str(e.get("issue")) for e in ended if e.get("outcome") == "filed"]
+    if filed:
+        parts.append(f"{len(filed)} filed as {', '.join(filed)}")
+    skipped = sum(1 for e in ended if e.get("outcome") == "skipped")
+    if skipped:
+        parts.append(f"{skipped} not filed")
+    left = sum(1 for e in ended if e.get("outcome") == "left")
+    if left:
+        parts.append(f"{left} left for the maintainer")
+    return f"Settled: {', '.join(parts)}." if parts else ""
+
+
 def _follow_ups(events: list[dict[str, Any]]) -> list[str]:
     posted = next((e for e in events if e.get("event") == "followups.posted"), None)
     noted = [e for e in events if e.get("event") == "issue.noted"]
@@ -279,6 +299,9 @@ def _follow_ups(events: list[dict[str, Any]]) -> list[str]:
         )
         lines.append(f"{what} left out of this change, each drafted as an issue with the command"
                      f" that files it: {where}.")
+        settled = _settled(events)
+        if settled:
+            lines += ["", settled]
     if noted:
         if posted:
             lines.append("")

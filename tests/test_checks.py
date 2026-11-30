@@ -113,6 +113,37 @@ class FinalGatesTest(unittest.TestCase):
         self.assertIn("last_gates.passed", self.events())
         self.assertEqual(self.events().count("gate.start"), 2)
 
+    def test_the_last_gates_run_again_only_on_code_they_have_not_seen(self):
+        (self.repo / "ok.txt").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "the change")
+        ctx, agent = self.ctx(final="", last="full"), config.AgentSpec("claude", "opus", "high")
+        self.assertIsNone(checks.last_outcome(ctx))
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")
+        self.assertEqual((checks.last_outcome(ctx), self.events().count("last_gates.start")), ("passed", 1))
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")  # the same code: their outcome holds
+        self.assertEqual(self.events().count("last_gates.start"), 1)
+        (self.repo / "README").write_text("a fix made after them\n")
+        sh(self.repo, "git", "commit", "-qam", "answer a review comment")
+        self.assertIsNone(checks.last_outcome(ctx))
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")  # other code: they run on it
+        starts = [e for e in runlog.read_events(self.run.path) if e["event"] == "last_gates.start"]
+        self.assertEqual([e["turn"] for e in starts], [1, 2])
+        self.assertTrue((self.run.path / "last-gates" / "2-1").is_dir())
+
+    def test_an_outcome_logged_without_its_tree_holds_for_the_run(self):
+        self.run.event("last_gates.passed", attempt=1)  # as placido logged it before 2026-11-30
+        ctx = self.ctx(final="", last="full")
+        self.assertEqual(checks.last_gates(ctx, config.AgentSpec("claude", "opus", "high")), "passed")
+        self.assertNotIn("gate.start", self.events())
+
+    def test_a_later_pass_clears_an_earlier_failure_in_the_description(self):
+        self.run.event("last_gates.gave_up", gates=["full"], tree="a")
+        self.assertIn(prbody.LAST_GATES_FAIL, prbody.build(self.run.path, []))
+        self.run.event("last_gates.passed", attempt=1, tree="b")
+        self.assertNotIn(prbody.LAST_GATES_FAIL, prbody.build(self.run.path, []))
+        self.assertNotIn("**Last gates:** fail", summary.write(self.run.path))
+
     def test_last_gates_that_still_fail_are_not_run_again(self):
         self.fixer.repairs = [False, False]
         ctx = self.ctx(final="", last="full")

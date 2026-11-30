@@ -256,22 +256,17 @@ def _close(
 
 
 def _remove(run: runlog.Run, herdr: Herdr, worktree: Path, workspace: str, force: bool) -> None:
-    """Remove the checkout through Herdr, which closes its workspace too; with git
-    alone when Herdr no longer knows the workspace."""
+    """Remove the checkout and close its workspace. A workspace Herdr will not close is
+    logged, and the close goes on: the checkout is gone."""
 
+    repo = Path(runlog.read_record(run.path).get("repo") or worktree)
     try:
-        herdr.remove_worktree(workspace, force)
-        run.event("worktree.removed", path=str(worktree), workspace=workspace, forced=force)
-        return
+        herdr.remove_worktree(workspace, repo, worktree, force)
     except HerdrError as error:
         if error.code == "dirty_worktree_requires_force":
             raise CloseError(f"{worktree} has changes; pass --force to discard them") from None
+        if error.code != "workspace_not_closed":
+            raise CloseError(f"could not remove {worktree}: {error}") from None
         run.event("herdr.warning", error=str(error))
-    repo = runlog.read_record(run.path).get("repo") or str(worktree)
-    done = subprocess.run(
-        ["git", "-C", repo, "worktree", "remove", *(["--force"] if force else []), str(worktree)],
-        capture_output=True, text=True,
-    )
-    if done.returncode != 0:
-        raise CloseError(f"could not remove {worktree}: {(done.stderr or done.stdout).strip()}")
-    run.event("worktree.removed", path=str(worktree), workspace=None, forced=force)
+        workspace = ""
+    run.event("worktree.removed", path=str(worktree), workspace=workspace or None, forced=force)

@@ -228,7 +228,7 @@ def reviewer_prompt(
 def fixer_prompt(
     run_dir: Path, worktree: Path, folder: Path, open_path: Path, review_md: Path, settings: config.Config,
 ) -> str:
-    gates = ", ".join(settings.slice_gates) or "none"
+    gates = ", ".join(config.fix_gates(settings)) or "none"
     lines = [
         "# Fix the review's findings",
         "",
@@ -353,7 +353,7 @@ class Loop:
                 f["id"] for f in open_findings
                 if answers.get(f["id"], {}).get("status") in ("fixed", "disputed", "deferred")
             ]
-            serious = [f for f in open_findings if f["severity"] != "minor"]
+            serious = self._serious(round_, open_findings)
             to_judge = [f for f in serious if answers.get(f["id"], {}).get("status") in self._judged()]
             changed = after != before
             if not serious:
@@ -427,6 +427,12 @@ class Loop:
 
     def _judged_words(self) -> str:
         return "a dispute"
+
+    def _serious(self, round_: int, open_findings: list[dict[str, Any]]) -> list[dict[str, Any]]:
+        """The findings whose answers earn another round: the blocking and the
+        significant ones. A fix of minor findings alone is not verified."""
+
+        return [f for f in open_findings if f["severity"] != "minor"]
 
     def _leave_out(self, round_: int, open_findings: list[dict[str, Any]]) -> str:
         """Why the findings open after a round are left out of the change unfixed, as
@@ -554,11 +560,12 @@ class Loop:
 
 
 def _no_mutations(settings: config.Config) -> config.Config:
-    """Fixes are checked like slices, but without the mutation count."""
+    """Fixes are checked like slices, with the project's gates for a fix, and without the
+    mutation count."""
 
     from dataclasses import replace
 
-    return replace(settings, mutations=0)
+    return replace(settings, mutations=0, slice_gates=config.fix_gates(settings))
 
 
 def _commit(

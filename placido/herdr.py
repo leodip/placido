@@ -25,6 +25,15 @@ class HerdrError(RuntimeError):
         self.code = code
 
 
+FIRST_TAB = "placido"  # the label of a workspace's first tab: the shell placido runs in
+
+
+# Where the issues' checkouts go, a folder a repository: Herdr's own place for worktrees,
+# where placido's were before it made them itself. In a list, so the test suite can
+# point it at a temporary folder.
+WORKTREES: list[Path] = [Path.home() / ".herdr" / "worktrees"]
+
+
 @dataclass(frozen=True)
 class Worktree:
     path: Path
@@ -66,38 +75,43 @@ class Herdr:
         return data.get("result", {})
 
     def create_worktree(self, repo: Path, branch: str, base: str, label: str) -> Worktree:
+        """A checkout of a new branch, in a workspace of its own.
+
+        Decided with the user 2026-11-30: the workspace is one of Herdr's own, at the top
+        of the sidebar under a short label that names the issue, and not one made with
+        `herdr worktree create`, which Herdr lists under the repository's workspace.
+        Its first tab is the shell placido runs in; each step's agent gets a tab after
+        it. So placido makes the Git worktree itself."""
+
+        path = WORKTREES[0] / repo.name / branch.replace("/", "-")
         # Creating a worktree checks out the whole tree, which takes a while on big repositories.
-        result = self.call(
-            "worktree", "create", "--cwd", str(repo), "--branch", branch, "--base", base,
-            "--label", label, "--no-focus", timeout=300,
-        )
-        return Worktree(
-            path=Path(result["worktree"]["path"]),
-            branch=result["worktree"]["branch"],
-            workspace_id=result["workspace"]["workspace_id"],
-            pane_id=result["root_pane"]["pane_id"],
-        )
+        done = self.run(["git", "-C", str(repo), "worktree", "add", "-q", "-b", branch, str(path), base], 300)
+        if done.code != 0:
+            raise HerdrError(f"git worktree add: {done.out.strip() or f'exit {done.code}'}")
+        try:
+            return self._workspace(path, label, branch)
+        except HerdrError:
+            # No workspace, so no run: take the checkout and its new branch away again.
+            self.run(["git", "-C", str(repo), "worktree", "remove", "--force", str(path)], 120)
+            self.run(["git", "-C", str(repo), "branch", "-D", branch], 60)
+            raise
 
     def open_worktree(self, repo: Path, path: Path, label: str) -> Worktree:
-        """Open an existing checkout as a workspace again, grouped under its repository."""
+        """Open an existing checkout in a workspace again, as create_worktree made it."""
 
-        result = self.call(
-            "worktree", "open", "--cwd", str(repo), "--path", str(path), "--label", label, "--no-focus",
-            timeout=120,
-        )
-        workspace = str((result.get("workspace") or {}).get("workspace_id", ""))
-        if not workspace:  # the reply's shape is not documented: find the workspace on the checkout
-            workspace = next((
-                str(w["workspace_id"]) for w in self.call("workspace", "list").get("workspaces", [])
-                if (w.get("worktree") or {}).get("checkout_path") == str(path)
-            ), "")
-        if not workspace:
-            raise HerdrError(f"herdr worktree open: no workspace for {path}")
+        return self._workspace(path, label, "")
+
+    def _workspace(self, path: Path, label: str, branch: str) -> Worktree:
+        result = self.call("workspace", "create", "--cwd", str(path), "--label", label, "--no-focus", timeout=120)
+        tab = str((result.get("tab") or {}).get("tab_id", ""))
+        if tab:
+            try:
+                self.call("tab", "rename", tab, FIRST_TAB)
+            except HerdrError:
+                pass  # a label only
         return Worktree(
-            path=Path((result.get("worktree") or {}).get("path") or path),
-            branch=str((result.get("worktree") or {}).get("branch", "")),
-            workspace_id=workspace,
-            pane_id=str((result.get("root_pane") or {}).get("pane_id", "")),
+            path=path, branch=branch, workspace_id=str(result["workspace"]["workspace_id"]),
+            pane_id=str(result["root_pane"]["pane_id"]),
         )
 
     def workspace_exists(self, workspace_id: str) -> bool:
@@ -109,12 +123,24 @@ class Herdr:
             raise
         return True
 
-    def remove_worktree(self, workspace_id: str, force: bool = False) -> None:
-        """Remove the workspace's checkout and close the workspace; the branch stays.
-        Without force, Herdr refuses a checkout with changes (dirty_worktree_requires_force)."""
+    def remove_worktree(self, workspace_id: str, repo: Path, path: Path, force: bool = False) -> None:
+        """Remove the checkout and close its workspace; the branch stays. Without force,
+        Git refuses a checkout with changes (dirty_worktree_requires_force). A workspace
+        that is gone already is fine; one that will not close is an error with the code
+        workspace_not_closed, raised once the checkout is removed."""
 
-        self.call("worktree", "remove", "--workspace", workspace_id, *(["--force"] if force else []),
-                  timeout=120)
+        done = self.run(["git", "-C", str(repo), "worktree", "remove", *(["--force"] if force else []), str(path)], 120)
+        if done.code != 0:
+            dirty = "use --force" in done.out or "contains modified or untracked files" in done.out
+            raise HerdrError(f"git worktree remove: {done.out.strip() or f'exit {done.code}'}",
+                             "dirty_worktree_requires_force" if dirty else "worktree_not_removed")
+        if not workspace_id:
+            return
+        try:
+            self.call("workspace", "close", workspace_id)
+        except HerdrError as error:
+            if error.code != "workspace_not_found":
+                raise HerdrError(str(error), "workspace_not_closed") from None
 
     def create_tab(
         self, workspace_id: str, cwd: Path, label: str, env: dict[str, str] | None = None
@@ -162,19 +188,6 @@ class Herdr:
         if result.code != 0:
             raise HerdrError(f"herdr pane read: {result.out.strip()}")
         return result.out
-
-    def repo_workspace(self, repo: Path) -> tuple[str, str] | None:
-        """The (id, label) of the workspace on the repository's main checkout, under
-        which Herdr groups its worktrees; None when there is none."""
-
-        for workspace in self.call("workspace", "list").get("workspaces", []):
-            checkout = workspace.get("worktree") or {}
-            if checkout.get("checkout_path") == str(repo) and not checkout.get("is_linked_worktree"):
-                return str(workspace["workspace_id"]), str(workspace.get("label", ""))
-        return None
-
-    def rename_workspace(self, workspace_id: str, label: str) -> None:
-        self.call("workspace", "rename", workspace_id, label)
 
     def focus_workspace(self, workspace_id: str) -> None:
         self.call("workspace", "focus", workspace_id)

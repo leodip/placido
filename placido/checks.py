@@ -1,7 +1,14 @@
 """Checks on the whole change, and fixing them: the project's final gates, run once
-every slice is committed and before the review; its last gates, run once the review
-is done and before the push, for checks too slow or costly to repeat; and CI on the
-pull request (step 13).
+every slice is committed and before the review; its last gates, for checks too slow
+or costly to repeat, run as the very last step, on the code the pull request ends
+with; and CI on the pull request (step 13).
+
+Decided with the user 2026-11-30: the last gates run after CI has concluded, the
+review comments are answered and the follow-ups are settled, not before the push.
+Before, #957 and #958 each got fix commits after their browser suite had passed,
+which the suite never saw; and the pull request, CI and the review bot now start
+while nothing waits on a twenty-minute suite. Their outcome is kept with the tree it
+was for: on other code they run again.
 
 When a check fails, a fixer agent gets its output and fixes the cause. Placido runs
 the checks again on the fix before it commits it: for gates, that run is the proof,
@@ -41,59 +48,87 @@ def final_gates(ctx: "driver.Context", fixer: "config.AgentSpec") -> str:  # noq
     return _gates(ctx, fixer, "final", list(ctx.settings.final_gates))
 
 
+def tree(worktree: Path) -> str:
+    """The tree of the worktree's last commit: what a gate's outcome is for."""
+
+    return implement.git(worktree, "rev-parse", "HEAD^{tree}")
+
+
+def last_outcome(ctx: "driver.Context") -> str | None:  # noqa: F821
+    """The last gates' outcome on the code as it is committed now: "passed", "failed",
+    "none" when the project has none, or None when they have not run on it. An outcome
+    logged before placido kept the tree with it holds for the whole run, as it did."""
+
+    if not ctx.settings.last_gates:
+        return "none"
+    ended = [e for e in runlog.read_events(ctx.run.path)
+             if e.get("event") in ("last_gates.passed", "last_gates.gave_up")]
+    if not ended or ended[-1].get("tree", tree(ctx.worktree)) != tree(ctx.worktree):
+        return None
+    return "passed" if ended[-1]["event"] == "last_gates.passed" else "failed"
+
+
 def last_gates(ctx: "driver.Context", fixer: "config.AgentSpec") -> str:  # noqa: F821
-    """Run the last gates once, fixing failures; "passed", "none", or "failed". A run
-    that has their outcome already, before an interruption, does not run them again:
-    a failure is not retried, since the pull request opens flagged with it."""
+    """Run the last gates on the code as it is committed now, fixing failures; "passed",
+    "none", or "failed". With their outcome on this very code already, they do not run
+    again: a failure is not retried, since the pull request is flagged with it. A fix
+    they needed is committed, and not pushed: the caller delivers it."""
 
-    if runlog.last_event(ctx.run.path, "last_gates.passed"):
-        return "passed"
-    if runlog.last_event(ctx.run.path, "last_gates.gave_up"):
-        return "failed"
-    return _gates(ctx, fixer, "last", list(ctx.settings.last_gates))
+    known = last_outcome(ctx)
+    if known is not None:
+        return known
+    turn = 1 + sum(1 for e in runlog.read_events(ctx.run.path)
+                   if e.get("event") in ("last_gates.passed", "last_gates.gave_up"))
+    return _gates(ctx, fixer, "last", list(ctx.settings.last_gates), turn)
 
 
-def _gates(ctx: "driver.Context", fixer: "config.AgentSpec", kind: str, names: list[str]) -> str:  # noqa: F821
+def _gates(ctx: "driver.Context", fixer: "config.AgentSpec", kind: str, names: list[str], turn: int = 1) -> str:  # noqa: F821
+    """turn numbers the times a kind of gates ran in the run, on different code: a later
+    one keeps folders and a fix step of its own."""
+
     run = ctx.run
     if not names:
         return "none"
-    folder = run.path / f"{kind}-gates" / "1"
+    mark_ = "" if turn == 1 else f"{turn}-"
+    folder = run.path / f"{kind}-gates" / f"{mark_}1"
     folder.mkdir(parents=True, exist_ok=True)
     status.show(run.path, status.text(status.WORKING, f"{kind} gates"))
+    run.event(f"{kind}_gates.start", gates=names, turn=turn)
     # Each gate's passing log, attempt by attempt, for the tests it names flaky (flaky()).
     mark = _seen(run)
     problems = implement.run_gates(names, ctx.settings, ctx.worktree, folder, ctx.env, run)
     passing = _passing(run, mark, names)
     if not problems:
-        run.event(f"{kind}_gates.passed", attempt=1, **flaky(passing, names))
+        run.event(f"{kind}_gates.passed", attempt=1, tree=tree(ctx.worktree), **flaky(passing, names))
         return "passed"
     run.event(f"{kind}_gates.failed", attempt=1, problems=problems)
     logs = sorted((folder / "gates").glob("*.log"))
     mark = _seen(run)
-    if fix(ctx, fixer, f"the {kind} gates", logs, names, f"{kind}-gates-1"):
+    if fix(ctx, fixer, f"the {kind} gates", logs, names, f"{kind}-gates-{mark_}1"):
         # The fix's check ran these same gates on the tree placido then committed, and
         # they passed: running them again would repeat it, and a slow gate (a suite
         # against a deployment) took ten more minutes for nothing (#580, 2026-10-14).
-        run.event(f"{kind}_gates.passed", attempt=2, by="fix", **flaky(_passing(run, mark, names), names))
+        run.event(f"{kind}_gates.passed", attempt=2, by="fix", tree=tree(ctx.worktree),
+                  **flaky(_passing(run, mark, names), names))
         return "passed"
     failed = [n for n in names if any(p.startswith(f"gate {n} (`") for p in problems)]
     # Nothing fixed: the failed gates run once more before placido gives up, as a flaky
     # test may pass then; #869's e2e was left failing on one try (2026-11-20). The others
     # keep their first run's logs: a fix that was not taken ran them on another tree.
-    again = run.path / f"{kind}-gates" / "2"
+    again = run.path / f"{kind}-gates" / f"{mark_}2"
     again.mkdir(parents=True, exist_ok=True)
     status.show(run.path, status.text(status.WORKING, f"{kind} gates, once more"))
     mark = _seen(run)
     problems = implement.run_gates(failed or names, ctx.settings, ctx.worktree, again, ctx.env, run)
     passing.update(_passing(run, mark, failed or names))
     if not problems:
-        run.event(f"{kind}_gates.passed", attempt=2, by="rerun", **flaky(passing, names))
+        run.event(f"{kind}_gates.passed", attempt=2, by="rerun", tree=tree(ctx.worktree), **flaky(passing, names))
         return "passed"
     run.event(f"{kind}_gates.failed", attempt=2, problems=problems)
     failed = [n for n in names if any(p.startswith(f"gate {n} (`") for p in problems)]
     # The pull request opens flagged, and the gates that passed still say their flaky tests.
     held = {n: log for n, log in passing.items() if n not in failed}
-    run.event(f"{kind}_gates.gave_up", gates=failed, **flaky(held, names))
+    run.event(f"{kind}_gates.gave_up", gates=failed, tree=tree(ctx.worktree), **flaky(held, names))
     return "failed"
 
 

@@ -21,6 +21,7 @@ CI_WORDS = {
     "red": "red after placido's fixes",
     "none": "no checks ran",
     "pending": "still running when placido stopped waiting",
+    "conflict": "did not run: the pull request conflicts with its base",
 }
 FOLLOW_UPS = re.compile(r"^## Follow-ups\s*\n(.*?)(?=^## |\Z)", re.MULTILINE | re.DOTALL)
 
@@ -82,8 +83,8 @@ def _facts(
     if ci:
         failed = f" ({', '.join(ci.get('failed') or [])})" if ci.get("failed") else ""
         facts.append(f"- **CI:** {CI_WORDS.get(ci.get('outcome'), ci.get('outcome'))}{failed}")
-    last = next((e for e in reversed(events) if e.get("event") == "last_gates.gave_up"), None)
-    if last:
+    last = next((e for e in reversed(events) if e.get("event") in ("last_gates.gave_up", "last_gates.passed")), None)
+    if last and last["event"] == "last_gates.gave_up":  # their latest outcome: a later pass clears an earlier failure
         failed = f" ({', '.join(last.get('gates') or [])})" if last.get("gates") else ""
         why = checks.outside(run_dir, "the last gates")
         cause = f". Nothing in this change causes it: {why}" if why else ""
@@ -201,6 +202,14 @@ def _posted_follow_ups(events: list[dict[str, Any]]) -> list[str]:
         lines += [f"- {e.get('count', '')} more, after the comment was edited: {e.get('url')}"
                   for e in events if e.get("event") == "followups.continued"]
     lines += [f"- Noted on #{e.get('issue')}: {e.get('url')}" for e in noted]
+    ended = [e for e in events if e.get("event") == "settle.outcome"]
+    if ended:
+        lines += ["", "## Follow-ups settled", ""]
+        for e in ended:
+            what = {"fixed": f"fixed in {str(e.get('commit') or '')[:7]}", "filed": f"filed as {e.get('url')}",
+                    "skipped": "not filed", "left": "LEFT FOR YOU"}.get(str(e.get("outcome")), str(e.get("outcome")))
+            text = f": {e.get('text')}" if e.get("text") and e.get("outcome") != "filed" else ""
+            lines.append(f"- {e.get('number')}. {e.get('title')}: {what}{text}")
     return lines + [""]
 
 
