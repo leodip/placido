@@ -1,4 +1,5 @@
 import io
+import os
 import json
 import time
 import tempfile
@@ -385,6 +386,39 @@ class MissingResultTest(StepTestCase):
         result = self.step()
         self.assertEqual(result.outcome, "no-result")
         self.assertEqual(runlog.last_event(self.run.path, "step.end")["outcome"], "no-result")
+
+
+class AskingTest(StepTestCase):
+    """An agent that waits on `placido ask` has not stopped, whatever Herdr says of one
+    that sits on a shell command: #908's follow-ups judge was nudged nine seconds before
+    its answer came."""
+
+    def test_an_agent_waiting_for_its_answer_is_not_nudged(self):
+        self.fake.behaviours = ["idle"]  # Herdr calls it idle, with no result yet
+        looks = []
+
+        def pending(folder):
+            looks.append(folder.name)
+            if len(looks) == 3:  # the answer came, and the agent wrote its result
+                self.fake.result.write_text("done\n")
+            return len(looks) < 3
+
+        with mock.patch.object(step.ask_, "pending", pending):
+            result = self.step()
+        self.assertEqual(result.outcome, "success")
+        self.assertNotIn("agent.nudge", self.events())
+        self.assertEqual(len(self.fake.prompts()), 1)
+
+    def test_a_mark_whose_ask_is_over_does_not_hold_the_step(self):
+        folder = self.tmp / "step"
+        folder.mkdir()
+        self.assertFalse(step.ask_.pending(folder))
+        (folder / "ask-abc.pid").write_text(f"{os.getpid()}\n")
+        self.assertTrue(step.ask_.pending(folder))
+        (folder / "ask-abc.pid").write_text("999999999\n")  # no such process
+        self.assertFalse(step.ask_.pending(folder))
+        (folder / "ask-abc.pid").write_text("not a number\n")
+        self.assertFalse(step.ask_.pending(folder))
 
 
 class BackgroundTest(StepTestCase):

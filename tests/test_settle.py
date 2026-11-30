@@ -118,6 +118,8 @@ class SettleTest(SettleCase):
         self.runner.fixes = [{"answers": {"R1-1": "fixed"}, "change": "code"}]
         self.runner.reviews.append({"findings": [], "verdicts": [{"id": "R1-1", "verdict": "resolved"}]})
         self.assertEqual(self.settle(), "green")
+        self.assertEqual(self.events("settle.decision")[0]["reason"],
+                         "each follow-up built is verified once, a minor one too")
         # A minor finding's fix is verified all the same: nothing had reviewed that code.
         self.assertEqual([c[2] for c in self.runner.calls],
                          ["settle-1-review-1", "settle-1-fix-1", "settle-1-review-2"])

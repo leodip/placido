@@ -222,6 +222,9 @@ class Loop(review.Loop):
 
         return list(open_findings) if round_ == 1 else super()._serious(round_, open_findings)
 
+    def _next_round(self, round_: int, serious: list[dict[str, Any]]) -> str:
+        return self._verified_once(round_, serious, "each follow-up built is verified once, a minor one too")
+
     def _check_findings(self, result: Path, round_: int, earlier: list[str]) -> list[str]:
         problems = super()._check_findings(result, round_, earlier)
         if round_ == 1 and not problems:

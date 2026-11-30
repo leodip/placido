@@ -26,6 +26,22 @@ WAIT = 540.0  # seconds one call waits for the answer
 STILL_WAITING = 3
 
 
+def pending(step: Path) -> bool:
+    """Whether a `placido ask` of the step is waiting for its answer right now: one left
+    its process id in the step's folder and still runs. The step's agent is then at
+    work, whatever Herdr makes of an agent that sits on a shell command: #908's
+    follow-ups judge was nudged for "no result file" nine seconds before its answer
+    came (2026-11-30)."""
+
+    for mark in step.glob("ask-*.pid"):
+        try:
+            os.kill(int(mark.read_text(encoding="utf-8").strip()), 0)
+        except (OSError, ValueError):
+            continue  # that ask is over, or its mark is not one
+        return True
+    return False
+
+
 def main(file: str) -> int:
     def say(text: str) -> None:
         print(text, flush=True)
@@ -58,12 +74,16 @@ def main(file: str) -> int:
         run.event("agent.asked", step=step.name, question=title, file=str(asked))
     status.show(run.path, status.text(status.WAITING, f"an answer for {step.name}"))
     env = {**tell.environment(run.path), "PLACIDO_STEP_DIR": str(step), "PLACIDO_ASK_ID": key}
+    mark = step / f"ask-{key}.pid"  # while it is here and this process runs, the step is not nudged (pending)
+    mark.write_text(f"{os.getpid()}\n", encoding="utf-8")
     try:
         done = subprocess.run(os.path.expanduser(command), shell=True, input=question + "\n", capture_output=True,
                               text=True, env=env, timeout=WAIT)
         code, out, err = done.returncode, done.stdout.strip(), done.stderr.strip()
     except subprocess.TimeoutExpired:
         code, out, err = STILL_WAITING, "", ""
+    finally:
+        mark.unlink(missing_ok=True)
     if code == STILL_WAITING:
         say("STILL WAITING: the answer is not in yet; a person may be deciding it. Run the same command again,"
             " as often as needed, and do nothing else meanwhile.")

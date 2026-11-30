@@ -363,8 +363,7 @@ class Loop:
             elif round_ == budget:
                 reason = "round budget used"
             else:
-                self._event("decision", round=round_, decision="next round",
-                            reason=f"serious findings with a fix or {self._judged_words()} to judge")
+                self._event("decision", round=round_, decision="next round", reason=self._next_round(round_, serious))
                 continue
             self._event("decision", round=round_, decision="stop", reason=reason)
             if reason != "round budget used":
@@ -433,6 +432,20 @@ class Loop:
         significant ones. A fix of minor findings alone is not verified."""
 
         return [f for f in open_findings if f["severity"] != "minor"]
+
+    def _next_round(self, round_: int, serious: list[dict[str, Any]]) -> str:
+        """Why another round runs, for the log."""
+
+        return f"serious findings with a fix or {self._judged_words()} to judge"
+
+    def _verified_once(self, round_: int, serious: list[dict[str, Any]], what: str) -> str:
+        """The reason of a stage whose round 1 answers are all verified (`_serious` takes
+        minor ones too): what, when nothing serious is among them. #908's log gave
+        "serious findings" for the one minor follow-up it verified (2026-11-30)."""
+
+        if round_ == 1 and all(f["severity"] == "minor" for f in serious):
+            return what
+        return Loop._next_round(self, round_, serious)
 
     def _leave_out(self, round_: int, open_findings: list[dict[str, Any]]) -> str:
         """Why the findings open after a round are left out of the change unfixed, as

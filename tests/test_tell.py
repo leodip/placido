@@ -88,6 +88,16 @@ class Hooks(unittest.TestCase):
         self.assertEqual([event["event"] for event in self.events()], ["agent.asked"])
         self.assertEqual((self.run_dir / "status").read_text(encoding="utf-8").split(" · ")[0], "waiting")
 
+    def test_while_it_waits_the_step_is_marked_as_asking_and_not_after(self):
+        seen = self.tmp / "seen"
+        answer = self.script("answer", f'cat > /dev/null; ls "$PLACIDO_STEP_DIR" > {seen}; echo "Yes."\n')
+        self.configure(f'[questions]\ncommand = "{answer}"\n')
+        code, _ = self.ask("Mark me?")
+        self.assertEqual(code, 0)
+        self.assertTrue(any(name.startswith("ask-") and name.endswith(".pid") for name in seen.read_text().split()))
+        self.assertEqual(list(self.step.glob("ask-*.pid")), [])  # gone once the answer is in
+        self.assertFalse(ask.pending(self.step))
+
     def test_a_failing_answer_command_sends_the_agent_back_to_the_user(self):
         answer = self.script("answer", 'cat > /dev/null; echo "no route" >&2; exit 5\n')
         self.configure(f'[questions]\ncommand = "{answer}"\n')

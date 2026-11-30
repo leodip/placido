@@ -322,6 +322,10 @@ class Loop(review.Loop):
 
         return list(open_findings) if round_ == 1 else super()._serious(round_, open_findings)
 
+    def _next_round(self, round_: int, serious: list[dict[str, Any]]) -> str:
+        return self._verified_once(
+            round_, serious, "a fix made after the pull request opened is verified once, a minor one too")
+
     def _leave_out(self, round_: int, open_findings: list[dict[str, Any]]) -> str:
         """After the first `passes`, a pass fixes only when its comments bring a blocking
         or significant finding, and after `max_passes` not at all."""
