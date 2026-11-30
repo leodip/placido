@@ -219,6 +219,12 @@ tests it wrote, and a test another slice broke shows before the review, where a 
 gets it. Name the tests in `fix` then, so that a fix made after the review (for a
 finding, a review comment, a follow-up) is still tested before placido commits it.
 
+The spec may give a slice gates of its own, beside `slice`. `slice_extra` says which:
+`slice_extra = ["data"]` lets a slice add `data`, with any arguments, and nothing else,
+and `slice_extra = []` lets a slice add none, so that every slice runs `slice` alone.
+Placido sends the spec back when a slice names another gate. Left out, a slice may add
+any command.
+
 A gate can also give a command the arguments its `about` asks for, after its name:
 `"data mysql"` runs data's `run` with `mysql` appended, each argument quoted as one
 word, and keeps its output in `data-mysql.log`. The spec agent can gate a slice the

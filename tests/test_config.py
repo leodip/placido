@@ -221,6 +221,16 @@ class ErrorTest(unittest.TestCase):
         self.assertRejected('[commands.unit]\nrun = "x"\nwhen = "y"\n', "commands.unit.when: unknown key")
         self.assertRejected('commands = ["x"]\n', "commands: must be a table")
 
+    def test_slice_extra_names_what_a_slice_may_add(self):
+        commands = '[commands.unit]\nrun = "x"\n[commands.data]\nrun = "y"\n'
+        self.assertIsNone(load_text(commands + '[gates]\nslice = ["unit"]\n').slice_extra)
+        self.assertEqual(load_text(commands + "[gates]\nslice_extra = []\n").slice_extra, ())
+        cfg = load_text(commands + '[gates]\nslice_extra = ["data"]\n')
+        self.assertEqual(cfg.slice_extra, ("data",))
+        self.assertEqual([config.refused_extra(g, cfg) for g in ("data", "data mysql", "unit")], [False, False, True])
+        self.assertRejected(commands + '[gates]\nslice_extra = ["nope"]\n', "gates.slice_extra: 'nope' is not a command")
+        self.assertRejected(commands + '[gates]\nslice_extra = "data"\n', "gates.slice_extra: must be a list")
+
     def test_gates_must_name_commands(self):
         self.assertRejected('[gates]\nslice = ["unit"]\n', "gates.slice: 'unit' is not a command (commands: none defined)")
         self.assertRejected(

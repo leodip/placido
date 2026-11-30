@@ -5,6 +5,7 @@ import os
 import tempfile
 import unittest
 from contextlib import redirect_stdout
+from dataclasses import replace
 from pathlib import Path
 from unittest import mock
 
@@ -152,6 +153,28 @@ class CheckTest(SpecTestCase):
         self.assertEqual(
             problems, ["slice 2 in slices.json has gate 'e2e', which is not a project command (commands: unit, data)."]
         )
+
+    def test_a_project_can_keep_slices_from_adding_gates(self):
+        # Goiabada #903: every slice was given the whole integration tier, five minutes each.
+        self.settings = replace(self.settings, slice_extra=())
+        self.assertEqual(self.problems(slices=self.slices_with(2, gates=[])), [])
+        self.assertEqual(self.problems(slices=self.slices_with(2, gates=["data mysql"])), [
+            "slice 2 in slices.json has gate 'data mysql', but in this project a slice adds no gate of its own"
+            " (gates.slice_extra is empty). Take it out: the final gates run it once, after the last slice."
+        ])
+        text = spec.prompt(self.run.path, self.root / "wt", self.settings)
+        self.assertIn('every slice runs unit, and in this project a slice adds no gate of its own: write `"gates": []`', text)
+
+    def test_a_project_can_name_the_gates_a_slice_may_add(self):
+        self.settings = replace(self.settings, slice_extra=("data",))
+        self.assertEqual(self.problems(slices=self.slices_with(2, gates=["data mysql"])), [])
+        (problem,) = self.problems(slices=self.slices_with(2, gates=["unit"]))
+        self.assertIn("has gate 'unit', but in this project a slice may add only data (gates.slice_extra).", problem)
+        self.settings = replace(self.settings, slice_extra=("data mysql",))
+        self.assertEqual(self.problems(slices=self.slices_with(2, gates=["data mysql"])), [])
+        self.assertEqual(len(self.problems(slices=self.slices_with(2, gates=["data postgres"]))), 1)
+        text = spec.prompt(self.run.path, self.root / "wt", self.settings)
+        self.assertIn("a slice may add only these, when it needs more proof: data mysql,", text)
 
     def test_a_gate_may_give_its_command_arguments(self):
         self.assertEqual(self.problems(slices=self.slices_with(2, gates=["data mysql", "data postgres"])), [])

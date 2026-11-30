@@ -241,6 +241,7 @@ class Config:
     review_comments: ReviewComments = ReviewComments()
     followups: Followups = Followups()
     fix_gates: tuple[str, ...] | None = None  # gates a fix is checked with; None: the slice gates
+    slice_extra: tuple[str, ...] | None = None  # gates a slice may add to the slice gates; None: any command
 
 
 def _duration_setting(limits: dict[str, Any], key: str) -> int:
@@ -528,9 +529,29 @@ def fix_gates(settings: Config) -> tuple[str, ...]:
     return settings.slice_gates if settings.fix_gates is None else settings.fix_gates
 
 
-def _gates(data: dict[str, Any], commands: dict[str, Command]) -> dict[str, tuple[str, ...]]:
-    gates = _table(data, "gates", tuple(DEFAULTS["gates"]))
-    resolved = {}
+def refused_extra(gate: str, settings: Config) -> bool:
+    """Whether the project keeps a slice from adding this gate to the slice gates. A
+    name in gates.slice_extra allows the command with any arguments, and a gate written
+    there with its arguments allows that one alone."""
+
+    allowed = settings.slice_extra
+    if allowed is None:
+        return False
+    words = gate_words(gate)
+    return gate not in allowed and not (words and words[0] in allowed)
+
+
+def extra_rule(settings: Config) -> str:
+    """What gates.slice_extra lets a slice add, said to an agent."""
+
+    if settings.slice_extra:
+        return f"a slice may add only {', '.join(settings.slice_extra)} (gates.slice_extra)"
+    return "a slice adds no gate of its own (gates.slice_extra is empty)"
+
+
+def _gates(data: dict[str, Any], commands: dict[str, Command]) -> dict[str, tuple[str, ...] | None]:
+    gates = _table(data, "gates", (*DEFAULTS["gates"], "slice_extra"))
+    resolved: dict[str, tuple[str, ...] | None] = {}
     for key in DEFAULTS["gates"]:
         names = gates.get(key, [])
         if not isinstance(names, list) or not all(isinstance(n, str) for n in names):
@@ -540,6 +561,13 @@ def _gates(data: dict[str, Any], commands: dict[str, Command]) -> dict[str, tupl
         resolved[key] = tuple(names)
     if "fix" not in gates:
         resolved["fix"] = resolved["slice"]
+    extra = gates.get("slice_extra")
+    if extra is not None:
+        if not isinstance(extra, list) or not all(isinstance(n, str) for n in extra):
+            raise ConfigError("gates.slice_extra: must be a list of command names")
+        for name in extra:
+            _known_gate("gates.slice_extra", name, commands)
+    resolved["slice_extra"] = None if extra is None else tuple(extra)
     return resolved
 
 
@@ -672,6 +700,7 @@ def _resolve(data: dict[str, Any], source: Path | None, mine: dict[str, dict[str
         final_gates=gates["final"],
         last_gates=gates["last"],
         fix_gates=gates["fix"],
+        slice_extra=gates["slice_extra"],
         **lifecycle,
     )
 
@@ -719,6 +748,7 @@ def describe(config: Config, start: Path) -> str:
         f"final  {', '.join(config.final_gates) or '-'}",
         f"last   {', '.join(config.last_gates) or '-'}",
         f"fix    {', '.join(fix_gates(config)) or '-'}",
+        *([] if config.slice_extra is None else [f"slice_extra  {', '.join(config.slice_extra) or '-'}"]),
         "",
         "[roles]",
     ]

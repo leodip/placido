@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from placido import alerts, codexd, decisions, outcomes, runlog, status, tell
+from placido import alerts, codexd, decisions, gate, outcomes, runlog, status, tell
 from placido import ask as ask_
 from placido.config import AgentSpec
 from placido.herdr import UNANSWERED, Herdr, HerdrError
@@ -212,6 +212,12 @@ FIX = (
     "Fix them, then write your result to {result} again."
 )
 MAX_FIXES = 3  # rejected results before the step ends as invalid
+
+def _waiting(folder: Path) -> bool:
+    """Whether the step's agent waits on a command of placido's that still runs."""
+
+    return ask_.pending(folder) or gate.pending(folder)
+
 
 NUDGE = (
     "You stopped without writing {result}. Finish the task in {prompt}, "
@@ -486,10 +492,11 @@ class Step:
                     self._converse(agent, pane, folder, result)
                 else:
                     self._ready(agent, pane, folder, "work")  # make sure it has really stopped
-            if not result.is_file() and not interactive and ask_.pending(folder):
-                # Its `placido ask` still waits for the answer: the agent has not stopped,
-                # though Herdr may call one that sits on a shell command idle.
-                while ask_.pending(folder):
+            if not result.is_file() and not interactive and _waiting(folder):
+                # Its `placido ask` still waits for the answer, or its `placido gate` still
+                # runs: the agent has not stopped, though Herdr may call one that sits on a
+                # shell command idle.
+                while _waiting(folder):
                     self.sleep(ASK_POLL)
                 continue
             if not result.is_file() and not interactive:

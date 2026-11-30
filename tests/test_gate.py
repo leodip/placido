@@ -190,6 +190,23 @@ class CommandTest(GateTestCase):
         self.assertEqual(self.events("gate.reused")[0]["by"], "agent")
         self.assertEqual((self.step / "gates" / "data-mysql.log").read_text(), "data ran on mysql\n")
 
+    def test_the_step_is_marked_while_its_gate_runs_and_no_longer(self):
+        seen = []
+        ran = gate.run
+
+        def watched(*args, **kwargs):
+            seen.append(gate.pending(self.step))
+            return ran(*args, **kwargs)
+
+        self.assertFalse(gate.pending(self.step))
+        with mock.patch.object(gate, "run", watched):
+            code, _ = self.gate_cli("data", "mysql")
+        self.assertEqual((code, seen), (0, [True]))
+        self.assertFalse(gate.pending(self.step))
+        self.assertEqual(list(self.step.glob("gate-*.pid")), [])
+        (self.step / "gate-unit-1.pid").write_text("999999999\n")  # a gate that was killed
+        self.assertFalse(gate.pending(self.step))
+
     def test_a_step_without_the_run_variable_finds_its_run_from_its_folder(self):
         code, _ = self.gate_cli("data", "mysql", env={"PLACIDO_STEP_DIR": str(self.step),
                                                       "PLACIDO_REPO": str(self.repo), "PLACIDO_WORKTREE": str(self.repo)})

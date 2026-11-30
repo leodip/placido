@@ -84,9 +84,7 @@ def prompt(run_dir: Path, worktree: Path, settings: config.Config) -> str:
         f"- **Write:** {folder / 'agreement.md'} and {folder / 'slices.json'};"
         f" probes go in {folder / 'probe'}.",
         f"- **Project notes for this role:** {notes if notes.is_file() else 'none'}",
-        f"- **Slice gates:** every slice runs {', '.join(settings.slice_gates) or 'no gates'};"
-        " give a slice extra gates only from the commands below, each a command's name with"
-        " the arguments its description asks for, if any, after it (\"data mysql\").",
+        _slice_gates(settings),
         f"- **Nothing to build yet:** when the user decides the issue waits for something outside"
         f" the project, write no agreement: write the result as `{DEFERRED} <when to start>`, then"
         f" why for the issue's readers, then `{EVIDENCE}`, as the skill's section on deferring says."
@@ -218,7 +216,27 @@ def _check_slice(n: int, entry: Any, settings: config.Config) -> list[str]:
                 known = ", ".join(settings.commands) or "none"
                 which = "which" if bad == gate else f"whose command {bad!r}"
                 problems.append(f"{where} has gate {gate!r}, {which} is not a project command (commands: {known}).")
+            elif config.refused_extra(gate, settings):
+                problems.append(
+                    f"{where} has gate {gate!r}, but in this project {config.extra_rule(settings)}."
+                    " Take it out: the final gates run it once, after the last slice."
+                )
     return problems
+
+
+def _slice_gates(settings: config.Config) -> str:
+    """The prompt's line on gates: what every slice runs, and what a slice may add."""
+
+    every = f"- **Slice gates:** every slice runs {', '.join(settings.slice_gates) or 'no gates'}"
+    arguments = ("each a command's name with the arguments its description asks for, if any,"
+                 " after it (\"data mysql\").")
+    if settings.slice_extra is None:
+        return f"{every}; give a slice extra gates only from the commands below, {arguments}"
+    if not settings.slice_extra:
+        return (f"{every}, and in this project a slice adds no gate of its own: write"
+                " `\"gates\": []` for every slice. The final gates run the rest once, after the last slice.")
+    return (f"{every}; a slice may add only these, when it needs more proof:"
+            f" {', '.join(settings.slice_extra)}, {arguments}")
 
 
 def _digest(path: Path) -> str:

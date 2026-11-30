@@ -145,7 +145,9 @@ change touches, verifiable on its own, and small enough to build in one fresh se
   breaks many call sites at once goes expand, migrate in batches, contract.
 - **Gates:** every slice runs the project's slice gates. Give a slice extra gates,
   from the commands in your prompt, when it needs more proof, such as data-layer
-  tests for a slice that changes storage. A command whose description asks for an
+  tests for a slice that changes storage. When your prompt says which gates a slice
+  may add, or that it adds none, keep to that: the project runs the rest once, in
+  its final gates. A command whose description asks for an
   argument takes it in the gate, as `"data mysql"`, one gate for each value needed.
   Prefer a command the project defines over a free-form one, and list it without
   running it: its description says how it runs here, and nothing has changed yet for

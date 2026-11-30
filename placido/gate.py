@@ -146,6 +146,15 @@ def run(
     return code, seconds
 
 
+def pending(step: Path) -> bool:
+    """Whether a `placido gate` of the step is running right now: one left its process id
+    in the step's folder and still runs. The step's agent is then at work, whatever Herdr
+    makes of an agent that sits on a shell command: in Goiabada #903 four steps were nudged
+    for "no result file" while their lint, unit or integration gate ran (2026-11-30)."""
+
+    return proc.live_mark(step, "gate-*.pid")
+
+
 def main(words: list[str]) -> int:
     """The CLI: the gate's exit code, or 2 on a usage error."""
 
@@ -177,7 +186,12 @@ def main(words: list[str]) -> int:
     folder = Path(step_dir) / "gates"
     folder.mkdir(parents=True, exist_ok=True)
     log = folder / f"{config.gate_log(gate)}.log"
-    code, seconds = run(gate, command, worktree, dict(os.environ), log, Path(run_dir), "agent")
+    mark = Path(step_dir) / f"gate-{config.gate_log(gate)}-{os.getpid()}.pid"  # while it is here and this process runs, the step is not nudged (pending)
+    mark.write_text(f"{os.getpid()}\n", encoding="utf-8")
+    try:
+        code, seconds = run(gate, command, worktree, dict(os.environ), log, Path(run_dir), "agent")
+    finally:
+        mark.unlink(missing_ok=True)
     lines = log.read_text(encoding="utf-8", errors="replace").rstrip().splitlines()
     print("\n".join(lines[-TAIL:]))
     if code == 0:

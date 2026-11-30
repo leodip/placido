@@ -409,6 +409,23 @@ class AskingTest(StepTestCase):
         self.assertNotIn("agent.nudge", self.events())
         self.assertEqual(len(self.fake.prompts()), 1)
 
+    def test_an_agent_whose_gate_still_runs_is_not_nudged(self):
+        # Goiabada #903: four steps were nudged while their lint, unit or integration gate ran.
+        self.fake.behaviours = ["idle"]
+        looks = []
+
+        def pending(folder):
+            looks.append(folder.name)
+            if len(looks) == 3:  # the gate ended, and the agent wrote its result
+                self.fake.result.write_text("done\n")
+            return len(looks) < 3
+
+        with mock.patch.object(step.gate, "pending", pending):
+            result = self.step()
+        self.assertEqual(result.outcome, "success")
+        self.assertNotIn("agent.nudge", self.events())
+        self.assertEqual(len(self.fake.prompts()), 1)
+
     def test_a_mark_whose_ask_is_over_does_not_hold_the_step(self):
         folder = self.tmp / "step"
         folder.mkdir()

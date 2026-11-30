@@ -101,3 +101,17 @@ def run_shell(
             proc.kill()
             proc.wait()
             raise
+
+
+def live_mark(folder: Path, pattern: str) -> bool:
+    """Whether a process that left its id in a file of the folder matching pattern still
+    runs. A command an agent waits on (`placido ask`, `placido gate`) leaves such a mark,
+    since Herdr may call an agent that sits on a shell command idle."""
+
+    for mark in folder.glob(pattern):
+        try:
+            os.kill(int(mark.read_text(encoding="utf-8").strip()), 0)
+        except (OSError, ValueError):
+            continue  # that command is over, or the mark is not one
+        return True
+    return False

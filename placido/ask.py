@@ -20,7 +20,7 @@ import os
 import subprocess
 from pathlib import Path
 
-from placido import runlog, status, tell
+from placido import proc, runlog, status, tell
 
 WAIT = 540.0  # seconds one call waits for the answer
 STILL_WAITING = 3
@@ -33,13 +33,7 @@ def pending(step: Path) -> bool:
     follow-ups judge was nudged for "no result file" nine seconds before its answer
     came (2026-11-30)."""
 
-    for mark in step.glob("ask-*.pid"):
-        try:
-            os.kill(int(mark.read_text(encoding="utf-8").strip()), 0)
-        except (OSError, ValueError):
-            continue  # that ask is over, or its mark is not one
-        return True
-    return False
+    return proc.live_mark(step, "ask-*.pid")
 
 
 def main(file: str) -> int:

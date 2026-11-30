@@ -2761,3 +2761,15 @@ ran:
   which no review read; a failing check the fixer left alone, its cause outside the
   change; and tests that passed only on a rerun. It is built from the run's events,
   and is there, saying "Nothing", from the moment the pull request is open.
+- After goiabada #903 (2026-11-30), the first run on build-and-lint slices:
+  - `[gates] slice_extra` says which gates the spec may give a slice beside the slice
+    gates, and `[]` means none. The quick slices did not happen in #903: a project
+    note told the spec to give a flow-changing slice the integration gate, so all four
+    slices ran that tier whole, about five minutes each. The note is fixed, but a rule
+    a project decided should not rest on a note, so placido now sends the spec back
+    when a slice names a gate the project does not allow. A decision the user makes
+    during a slice can still add a gate.
+  - `placido gate` marks its step while it runs, as `placido ask` does, and the step
+    waits for a live one before it nudges. Four steps of #903 were nudged for "no
+    result file" while their lint, unit or integration gate ran. None did harm, but a
+    nudge in the middle of a gate could start the gate again.
