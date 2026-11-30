@@ -2742,3 +2742,12 @@ ran:
     review's own round, before the pull request opens. #908's review sent a comment
     move in a function the change rewrote to the follow-ups, where the same rules had
     it fixed later, after a round of its own and another wait for CI.
+- The user's own models. `placido models` lists each role, numbered, with its agent,
+  model and effort; `placido models set <role or number>` keeps the user's choice,
+  and `reset` takes it out. The user wants to tune these often and from their phone
+  ("what is the model config now?", then "Change #3 to Claude" or "Change #2 to
+  reasoning level medium"), and for a change to last. So the choices are a file of
+  their own, `roles.toml` beside the user's config, read by every placido command
+  over the project's `[roles]`; a parameter on each command would not persist, and the
+  project's config is committed. A new agent alone takes its default model. The roles
+  that follow another (`fix`, `decide`) take its change too.

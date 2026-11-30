@@ -1,4 +1,5 @@
 import io
+import json
 import tempfile
 import unittest
 from contextlib import redirect_stdout
@@ -395,6 +396,98 @@ class FollowupsSettingsTest(unittest.TestCase):
         self.assertEqual(cfg.followups, config.Followups(False, 1, ("o/tool",)))
         with self.assertRaises(config.ConfigError):
             load_text('[followups]\nrepos = ["not a repository"]\n')
+
+
+class UserModelsTest(unittest.TestCase):
+    """The user's own agent, model and effort for a role, kept beside their config."""
+
+    def setUp(self) -> None:
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.tmp = Path(tmp.name)
+        patch = mock.patch.dict("os.environ", {"PLACIDO_USER_CONFIG": str(self.tmp / "config.toml")})
+        patch.start()
+        self.addCleanup(patch.stop)
+        self.project = self.tmp / "project.toml"
+        self.project.write_text('[roles.review]\nagent = "agy"\nmodel = "gemini-4-neon"\neffort = "high"\n')
+
+    def row(self, role: str) -> tuple[str, str, str, str]:
+        found = next(r for r in config.models(self.project) if r["role"] == role)
+        return found["agent"], found["model"], found["effort"], found["source"]
+
+    def test_the_roles_are_numbered_and_say_where_each_comes_from(self):
+        rows = config.models(self.project)
+        self.assertEqual([(r["number"], r["role"]) for r in rows][:5],
+                         [(1, "spec"), (2, "vet"), (3, "implement"), (4, "review"), (5, "fix")])
+        self.assertEqual(self.row("review"), ("agy", "gemini-4-neon", "high", "project"))
+        self.assertEqual(self.row("implement")[3], "default")
+        self.assertEqual(self.row("fix")[3], "follows implement")
+        self.assertTrue(all(r["does"] for r in rows))
+
+    def test_a_choice_lasts_and_goes_over_the_project_s(self):
+        changed = config.set_model(self.project, "3", None, None, "medium")
+        self.assertEqual((changed["role"], changed["effort"], changed["source"]), ("implement", "medium", "yours"))
+        self.assertEqual(config.load(self.project).roles["implement"].agent.effort, "medium")  # every command reads it
+        self.assertEqual(self.row("fix"), ("claude", "opus", "medium", "follows implement"))  # and fix follows it
+        self.assertIn('[implement]\neffort = "medium"', config.user_roles_path().read_text())
+        self.assertEqual(config.load(self.project, {}).roles["implement"].agent.effort, "high")  # the project's alone
+
+    def test_a_new_agent_alone_takes_its_default_model(self):
+        config.set_model(self.project, "#4", "claude", None, None)
+        self.assertEqual(self.row("review"), ("claude", "opus", "high", "yours"))
+        config.set_model(self.project, "review", None, "fable", None)
+        self.assertEqual(self.row("review")[:2], ("claude", "fable"))
+        config.set_model(self.project, "review", "agy", None, None)  # the model kept for claude goes
+        self.assertEqual(self.row("review")[:2], ("agy", "gemini-4-neon"))
+
+    def test_a_one_off_flag_still_goes_over_both(self):
+        config.set_model(self.project, "implement", None, None, "medium")
+        spec = config.override(config.load(self.project).roles["implement"].agent, None, None, "xhigh")
+        self.assertEqual(spec.effort, "xhigh")
+
+    def test_reset_gives_the_role_back_to_the_project(self):
+        config.set_model(self.project, "review", "claude", None, None)
+        config.set_model(self.project, "spec", None, None, "max")
+        self.assertEqual(config.reset_model(self.project, "4"), ["review"])
+        self.assertEqual(self.row("review")[3], "project")
+        self.assertEqual(config.reset_model(self.project, "all"), ["spec"])
+        self.assertEqual(config.user_roles(), {})
+        self.assertEqual(config.reset_model(self.project, "vet"), [])
+
+    def test_what_placido_does_not_know_is_refused_and_nothing_is_kept(self):
+        for which, agent, effort in (("12", None, "low"), ("nobody", None, "low"), ("3", "gpt", None), ("3", None, "huge")):
+            with self.assertRaises(config.ConfigError):
+                config.set_model(self.project, which, agent, None, effort)
+        with self.assertRaisesRegex(config.ConfigError, "say what to change"):
+            config.set_model(self.project, "3", None, None, None)
+        self.assertFalse(config.user_roles_path().exists())
+
+    def test_a_file_edited_by_hand_is_checked(self):
+        config.user_roles_path().write_text('[implement]\neffort = "huge"\n')
+        with self.assertRaisesRegex(config.ConfigError, "roles.toml"):
+            config.load(self.project)
+
+    def test_the_command_lists_sets_and_resets(self):
+        def models(*argv: str) -> tuple[int, str]:
+            out = io.StringIO()
+            with redirect_stdout(out), mock.patch("sys.stderr", out):
+                code = cli.main(["models", *argv, "--project", str(self.tmp)])
+            return code, out.getvalue()
+
+        (self.tmp / ".placido").mkdir()
+        (self.tmp / ".placido" / "config.toml").write_text(self.project.read_text())
+        code, out = models()
+        self.assertEqual(code, 0)
+        self.assertIn(" 4. review     agy     gemini-4-neon  high    project", out)
+        code, out = models("set", "4", "--agent", "claude")
+        self.assertIn("review now runs on claude · opus · high.", out)
+        code, out = models("--json")
+        self.assertEqual(json.loads(out)["roles"][3]["source"], "yours")
+        code, out = models("reset", "4")
+        self.assertIn("Back to the project's: review.", out)
+        code, out = models("set", "40", "--effort", "low")
+        self.assertEqual(code, 1)
+        self.assertIn("is not a role", out)
 
 
 class ReviewCommentsTest(unittest.TestCase):

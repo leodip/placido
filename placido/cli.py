@@ -48,6 +48,43 @@ def cmd_config(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_models(args: argparse.Namespace) -> int:
+    """Show which agent, model and effort each role runs on, or keep the user's own
+    choice for one."""
+
+    try:
+        path = config.find_config(Path(args.project or ".").resolve())
+        changed = None
+        if args.action == "set":
+            if not args.which:
+                raise config.ConfigError("say which role: its number, or its name")
+            changed = config.set_model(path, args.which, args.agent, args.model, args.effort)
+        elif args.action == "reset":
+            if not args.which:
+                raise config.ConfigError("say which role: its number, its name, or all")
+            gone = config.reset_model(path, args.which)
+            changed = gone or None
+        rows = config.models(path)
+    except config.ConfigError as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    if args.json:
+        print(json.dumps({"roles": rows, "changed": changed, "file": str(config.user_roles_path())}))
+        return 0
+    if args.action == "set":
+        print(f"{changed['role']} now runs on {changed['agent']} · {changed['model']} · {changed['effort']}."
+              f" Kept in {config.user_roles_path()}.\n")
+    elif args.action == "reset":
+        print((f"Back to the project's: {', '.join(changed)}." if changed else "Nothing of yours was set there.") + "\n")
+    width = max(len(row["model"]) for row in rows)
+    for row in rows:
+        print(f"{row['number']:>2}. {row['role']:<10} {row['agent']:<7} {row['model']:<{width}}  {row['effort']:<7}"
+              f" {row['source']:<17} {row['does']}")
+    print("\nA change holds for every project, and applies from the next placido command: a run that is"
+          " already building keeps what it started with until it is resumed.")
+    return 0
+
+
 def _hands_off(args: argparse.Namespace) -> bool:
     """Whether a run goes on in its own Herdr workspace rather than in the terminal the
     command was typed in: inside Herdr, unless --here."""
@@ -1025,6 +1062,19 @@ def build_parser() -> argparse.ArgumentParser:
     )
     asker.add_argument("file", help="a file holding one question, with its options and a recommendation")
     asker.set_defaults(func=cmd_ask)
+    tune = commands.add_parser(
+        "models", help="show each role's agent, model and effort, or keep your own choice for one",
+        description="With no action: the roles, numbered. `set <role or number>` with --agent, --model or"
+                    " --effort keeps your choice, for every project, until `reset <role, number or all>`.",
+    )
+    tune.add_argument("action", nargs="?", choices=("set", "reset"))
+    tune.add_argument("which", nargs="?", help="a role's number or name; for reset, also `all`")
+    tune.add_argument("--agent", choices=config.AGENTS)
+    tune.add_argument("--model")
+    tune.add_argument("--effort", choices=config.EFFORTS)
+    tune.add_argument("--project", help="a folder in the project (default: the current folder)")
+    tune.add_argument("--json", action="store_true", help="print the roles as JSON")
+    tune.set_defaults(func=cmd_models)
     show = commands.add_parser("config", help="show the resolved configuration and agent commands")
     show.add_argument("--project", help="a folder in the project (default: the current folder)")
     show.set_defaults(func=cmd_config)

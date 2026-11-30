@@ -314,6 +314,28 @@ model = "deepseek/deepseek-v4.1-flash"
 `spec`, `implement` and `run` (the implementer), `review` (the reviewer), `retro`,
 and `step`.
 
+### Your own models
+
+`placido models` lists the roles, numbered, with the agent, model and effort each runs
+on, and where that comes from: `default`, `project` (the config names the role),
+`yours`, or the role it follows.
+
+```
+placido models                           # the list
+placido models set 3 --effort medium     # by number or by name: implement
+placido models set review --agent claude # a new agent alone takes its default model
+placido models set 4 --model fable
+placido models reset 4                   # back to the project's; `reset all` for every role
+```
+
+A choice is yours, not the project's: it is kept in `roles.toml` beside your own
+settings (`~/.config/placido/roles.toml`), holds for every project, and lasts until you
+reset it. It goes over the project's `[roles]`, and a command's own `--agent`,
+`--model` or `--effort` still goes over both for that one command. `fix` follows
+`implement`, and `decide` follows `judge`, unless the project or you name them. A
+change applies from the next placido command: a run that is already building keeps
+what it started with until it is resumed.
+
 ### Other settings
 
 ```toml

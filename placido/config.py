@@ -4,6 +4,7 @@ commits."""
 
 from __future__ import annotations
 
+import json
 import os
 import re
 import shlex
@@ -286,8 +287,10 @@ def parse_duration(text: str) -> int:
     return hours * 3600 + minutes * 60 + seconds
 
 
-def load(path: Path | None) -> Config:
-    """Resolve the configuration; with no path, the built-in defaults alone."""
+def load(path: Path | None, mine: dict[str, dict[str, str]] | None = None) -> Config:
+    """Resolve the configuration; with no path, the built-in defaults alone. mine is
+    the user's own choice of agent, model and effort for some roles, which goes over
+    the project's (user_roles); left out, it is read from their file."""
 
     data: dict[str, Any] = {}
     if path is not None:
@@ -296,9 +299,149 @@ def load(path: Path | None) -> Config:
         except tomllib.TOMLDecodeError as error:
             raise ConfigError(f"{path}: {error}") from None
     try:
-        return _resolve(data, path)
+        return _resolve(data, path, user_roles() if mine is None else mine)
     except ConfigError as error:
         raise ConfigError(f"{path or 'defaults'}: {error}") from None
+
+
+# ---- the user's own models ---------------------------------------------------------------
+#
+# Decided with the user 2026-11-30: which agent, model and effort a role runs on is
+# something they tune often, from wherever they are, and a change must last. The project's
+# config is committed, so it is the wrong place for that. Their choices live in a file
+# of their own beside their config, which `placido models set` writes and every placido
+# command reads, over the project's roles. A command's own --agent, --model and --effort
+# still go over both, for that one command.
+
+ROLE_NOTES = {
+    "spec": "the interview that settles the agreement",
+    "vet": "checks the agreement before it is sealed",
+    "implement": "builds each slice",
+    "review": "reviews the change, and judges review comments and follow-ups",
+    "fix": "fixes findings, failing gates and CI, and merge conflicts",
+    "retro": "looks back on a run",
+    "scan": "placido pr: reads a contributor's pull request for danger",
+    "judge": "placido pr: weighs the reviewers' findings",
+    "decide": "placido pr: takes you through the open questions",
+}
+
+
+def user_roles_path() -> Path:
+    """roles.toml beside the user's config."""
+
+    return user_config_path().with_name("roles.toml")
+
+
+def user_roles(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """The user's own agent, model and effort, by role: only what they chose."""
+
+    path = path or user_roles_path()
+    if not path.is_file():
+        return {}
+    try:
+        data = tomllib.loads(path.read_text(encoding="utf-8"))
+    except (OSError, tomllib.TOMLDecodeError) as error:
+        raise ConfigError(f"{path}: {error}") from None
+    try:
+        _only(data, ROLES, "roles")
+        for name, entry in data.items():
+            if not isinstance(entry, dict):
+                raise ConfigError(f"{name}: must be a table")
+            _only(entry, ("agent", "model", "effort"), name)
+            if "agent" in entry:
+                _choice(entry["agent"], AGENTS, f"{name}.agent")
+            if "effort" in entry:
+                _choice(entry["effort"], EFFORTS, f"{name}.effort")
+            if "model" in entry and (not isinstance(entry["model"], str) or not entry["model"]):
+                raise ConfigError(f"{name}.model: must be a model name")
+    except ConfigError as error:
+        raise ConfigError(f"{path}: {error}") from None
+    return {name: dict(entry) for name, entry in data.items() if entry}
+
+
+def save_user_roles(mine: dict[str, dict[str, str]], path: Path | None = None) -> Path:
+    """Write the user's own choices, in the roles' order; the file."""
+
+    path = path or user_roles_path()
+    lines = ["# Your own agent, model and effort for a role, over each project's config.",
+             "# Written by `placido models set`; `placido models reset <role>` takes one out.", ""]
+    for name in ROLES:
+        entry = mine.get(name)
+        if not entry:
+            continue
+        lines.append(f"[{name}]")
+        lines += [f"{key} = {json.dumps(entry[key])}" for key in ("agent", "model", "effort") if key in entry]
+        lines.append("")
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text("\n".join(lines), encoding="utf-8")
+    return path
+
+
+def models(path: Path | None) -> list[dict[str, Any]]:
+    """Each role with what it runs on now, numbered, and where that comes from: `yours`
+    (the user's own choice), `project` (its config names the role), the role it
+    follows, or `default`."""
+
+    mine = user_roles()
+    resolved = load(path, mine)
+    named: dict[str, Any] = {}
+    if path is not None:
+        named = tomllib.loads(path.read_text(encoding="utf-8")).get("roles", {})
+    follows = {"fix": "implement", "decide": "judge"}
+    found = []
+    for number, name in enumerate(ROLES, 1):
+        spec = resolved.roles[name].agent
+        source = ("yours" if name in mine else "project" if name in named
+                  else f"follows {follows[name]}" if name in follows else "default")
+        found.append({"number": number, "role": name, "agent": spec.agent, "model": spec.model,
+                      "effort": spec.effort, "source": source, "does": ROLE_NOTES[name]})
+    return found
+
+
+def role_named(which: str) -> str:
+    """A role from its name or its number in models()."""
+
+    if which in ROLES:
+        return which
+    if which.lstrip("#").isdigit() and 1 <= int(which.lstrip("#")) <= len(ROLES):
+        return ROLES[int(which.lstrip("#")) - 1]
+    raise ConfigError(f"{which!r} is not a role: use a number from 1 to {len(ROLES)}, or one of {', '.join(ROLES)}")
+
+
+def set_model(path: Path | None, which: str, agent: str | None, model: str | None, effort: str | None) -> dict[str, Any]:
+    """Keep the user's choice for one role, and return the role as it now runs. A new
+    agent alone takes that agent's default model, dropping a model kept for the old
+    one."""
+
+    name = role_named(which)
+    if not (agent or model or effort):
+        raise ConfigError("say what to change: --agent, --model or --effort")
+    mine = user_roles()
+    now = load(path, mine).roles[name].agent
+    override(now, agent, model, effort)  # refuses an agent or an effort placido does not know
+    entry = dict(mine.get(name, {}))
+    if agent:
+        entry["agent"] = agent
+        if not model and agent != now.agent:
+            entry.pop("model", None)
+    if model:
+        entry["model"] = model
+    if effort:
+        entry["effort"] = effort
+    mine[name] = entry
+    load(path, mine)  # the whole configuration still resolves with it
+    save_user_roles(mine)
+    return next(row for row in models(path) if row["role"] == name)
+
+
+def reset_model(path: Path | None, which: str) -> list[str]:
+    """Take the user's choice for one role out, or for all with `all`; the roles reset."""
+
+    mine = user_roles()
+    names = list(mine) if which == "all" else [role_named(which)]
+    gone = [name for name in names if mine.pop(name, None) is not None]
+    save_user_roles(mine)
+    return gone
 
 
 def _table(data: dict[str, Any], key: str, allowed: tuple[str, ...]) -> dict[str, Any]:
@@ -479,7 +622,7 @@ def _followups(data: dict[str, Any]) -> Followups:
     return Followups(settle, passes, tuple(repos))
 
 
-def _resolve(data: dict[str, Any], source: Path | None) -> Config:
+def _resolve(data: dict[str, Any], source: Path | None, mine: dict[str, dict[str, str]] | None = None) -> Config:
     _only(data, tuple(DEFAULTS), "config")
     project = _table(data, "project", tuple(DEFAULTS["project"]))
     lifecycle = {
@@ -501,6 +644,9 @@ def _resolve(data: dict[str, Any], source: Path | None) -> Config:
             judge = roles["judge"]
             base, chain = vars(judge.agent), judge.fallback
         spec = _agent(entry, base, where, extra=("fallback",))
+        own = (mine or {}).get(name)
+        if own:  # the user's own choice goes over the project's, and the roles that follow this one take it
+            spec = override(spec, own.get("agent"), own.get("model"), own.get("effort"))
         if "fallback" in entry:
             chain = _chain(entry["fallback"], f"{where}.fallback")
         roles[name] = Role(name, spec, chain)
