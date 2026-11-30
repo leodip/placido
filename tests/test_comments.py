@@ -401,6 +401,8 @@ class LimitsTest(CommentsCase):
         self.assertEqual([c[2] for c in self.runner.calls if c[2].startswith("comments-")],
                          ["comments-1-review-1", "comments-1-fix-1", "comments-1-review-2"])
         self.assertEqual(self.events("comments.settled")[0]["unverified"], 0)
+        self.assertEqual(self.events("comments.decision")[0]["reason"],
+                         "a fix made after the pull request opened is verified once, a minor one too")
 
     def comment_after_each_ci(self, *ids: int) -> None:
         later = list(ids)

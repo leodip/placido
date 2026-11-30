@@ -74,9 +74,19 @@ wants work folded into this change rather than left for later, so sort each one:
 - **In scope:** part of what the issue and the agreement ask for, or needed to do it
   properly (a usage line that should mention the new option, a test the change
   lacks). Raise it as an ordinary finding, so the fixer builds it now.
-- **Out of scope:** something the agreement excluded, or separate work. List it under
-  `followups` in `findings.json`, with why it is outside; the user chooses at the end
-  which to fold in anyway, and the rest become issues.
+- **Small and near:** outside the agreement, but all five rules for "fix here" under
+  [Settling follow-ups](#settling-follow-ups) hold: it is near what the change
+  touched, needs no design choice, no migration and no new public contract, is about
+  an afternoon's work or less, and is not a severe security problem. Raise it as an
+  ordinary finding too, and say in its description that it is outside the agreement
+  and done here because it is small and near. It costs least now, before the pull
+  request opens: left as a follow-up, the same rules have it fixed later, after a
+  round of its own and another wait for CI. The commonest case is a comment that is
+  stale or misplaced in a function or test the change edits.
+- **Out of scope:** everything else: something the agreement excluded, a design of
+  its own, work in a part of the product the change never touched. List it under
+  `followups` in `findings.json`, with why it is outside. Once the pull request is
+  open, placido has each one judged again and files it as an issue or skips it.
 
 Raise anything else you notice out of scope the same way. Skip follow-ups that are
 not worth anyone's time, saying so in one line in `review.md`.

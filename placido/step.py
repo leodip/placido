@@ -12,6 +12,7 @@ from pathlib import Path
 from typing import Any, Callable
 
 from placido import alerts, codexd, decisions, outcomes, runlog, status, tell
+from placido import ask as ask_
 from placido.config import AgentSpec
 from placido.herdr import UNANSWERED, Herdr, HerdrError
 
@@ -165,6 +166,7 @@ TRUST_DIALOGS = (
 FOOTER_LINE = re.compile(r"\bdone \d{1,2}:\d{2}")
 RUNNING = re.compile(r"·\s*\d+ (?:shells?|monitors?)\b")
 BACKGROUND_LIMIT = 3600  # longest wait on an agent's background work before nudging it
+ASK_POLL = 5  # seconds between looks at whether the step's `placido ask` still waits for its answer
 # Quitting with background work running asks first; placido stops the work, so no
 # build or test of a finished step goes on in the worktree.
 EXIT_BACKGROUND = ("Background work is running", "Exit and stop tasks")
@@ -484,6 +486,12 @@ class Step:
                     self._converse(agent, pane, folder, result)
                 else:
                     self._ready(agent, pane, folder, "work")  # make sure it has really stopped
+            if not result.is_file() and not interactive and ask_.pending(folder):
+                # Its `placido ask` still waits for the answer: the agent has not stopped,
+                # though Herdr may call one that sits on a shell command idle.
+                while ask_.pending(folder):
+                    self.sleep(ASK_POLL)
+                continue
             if not result.is_file() and not interactive:
                 failure = self._failure(agent, pane, folder, kind)
                 if failure is not None:

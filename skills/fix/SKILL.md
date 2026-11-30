@@ -26,7 +26,10 @@ Exactly one answer for each:
 - **deferred:** out of this change's scope (the agreement excluded it, or it is
   separate work), and not blocking. Say why it is out of scope; "too much work" is
   not a reason, since the user wants in-scope work done in this change. It becomes a
-  follow-up, so describe it fully enough to file.
+  follow-up, so describe it fully enough to file. A finding the reviewer raised as
+  small and near (outside the agreement, and done here all the same) is not deferred
+  for being outside it: fix it, unless it turns out to need a decision, a migration,
+  a new public contract, or more than about an afternoon.
 - **escalated:** only the user can settle it, and they chose to leave it for the
   pull request (see "Asking the user" below).
 

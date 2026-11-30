@@ -2728,3 +2728,17 @@ ran:
   makes the Git worktree itself now: `herdr worktree create` lists the workspace under
   the repository's, which the user found confusing. The repository's workspace is no
   longer placido's to name.
+- From the retro on #908 (`placido retro 908`), three things about placido itself:
+  - A step is not nudged while its `placido ask` waits for an answer. `placido ask`
+    leaves its process id in the step's folder while it waits, and the step looks for
+    a live one before it nudges. Herdr called #908's follow-ups judge idle while it sat
+    on the command, and placido nudged it for "no result file" nine seconds before the
+    answer came.
+  - The loops on review comments and on follow-ups say why a minor fix gets a
+    verifying round: it is verified once because the pull request is open, not for
+    "serious findings", as #908's log said.
+  - The review folds in what is small and near. A slice's follow-up that meets the
+    five rules for "fix here" is raised as a finding, and the fixer builds it in the
+    review's own round, before the pull request opens. #908's review sent a comment
+    move in a function the change rewrote to the follow-ups, where the same rules had
+    it fixed later, after a round of its own and another wait for CI.
