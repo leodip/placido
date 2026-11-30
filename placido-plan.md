@@ -2751,3 +2751,13 @@ ran:
   over the project's `[roles]`; a parameter on each command would not persist, and the
   project's config is committed. A new agent alone takes its default model. The roles
   that follow another (`fix`, `decide`) take its change too.
+- A run's summary has a "Worth a look" section: what the run decided or let pass
+  without the user, which holds nothing up, and which they may want to read before
+  they merge. The user asked for it on 2026-11-29, after a run declined a review
+  comment on a decision made in their place. One line each: a question answered in
+  their place after the agreement was sealed; a reviewer's comment, or a finding of
+  the run's own review, that was not changed; a fix no round verified; a follow-up
+  neither fixed nor filed; a merge of the base whose conflicts the fixer resolved,
+  which no review read; a failing check the fixer left alone, its cause outside the
+  change; and tests that passed only on a rerun. It is built from the run's events,
+  and is there, saying "Nothing", from the moment the pull request is open.

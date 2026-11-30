@@ -35,6 +35,7 @@ def write(run_dir: Path, stopped: str | None = None) -> str:
     title = record.get("issue_title") or run_dir.parent.name
     lines = [f"# {title}", ""]
     lines += _facts(run_dir, record, events, stopped)
+    lines += _worth(run_dir, events)
     lines += _slices(run_dir, events)
     lines += _decisions(run_dir, events)
     lines += _review(run_dir)
@@ -45,6 +46,93 @@ def write(run_dir: Path, stopped: str | None = None) -> str:
     text = "\n".join(lines).rstrip() + "\n"
     (run_dir / "summary.md").write_text(text, encoding="utf-8")
     return text
+
+
+# A finding in review.md, and the line under it that says what became of it.
+FINDING = re.compile(r"^- \*\*(R\d+-\d+)\*\* .*? · ([^·\n]+)\n  (.+)$", re.MULTILINE)
+
+
+def worth(run_dir: Path, events: list[dict[str, Any]]) -> list[str]:
+    """What the run decided or let pass without the user, which holds nothing up, and
+    which they may want to read before they merge. The user asked for it on 2026-11-29,
+    after a run declined a review comment on a decision made in their place: they had
+    seen neither the question nor the comment. One line each:
+
+    - a question answered in their place after the agreement was sealed (the answers
+      before it are shown to them when it is sealed);
+    - a reviewer's comment, or a finding of the run's own review, that was not changed;
+    - a fix no review round verified;
+    - a follow-up that was neither fixed nor filed;
+    - a merge of the base whose conflicts the fixer resolved, which no review read;
+    - a failing check the fixer left alone, its cause being outside the change;
+    - tests that passed only when run again."""
+
+    found: list[str] = []
+    sealed = max((n for n, e in enumerate(events) if e.get("event") == "spec.sealed"), default=None)
+    if sealed is not None:
+        for event in events[sealed:]:
+            if event.get("event") == "agent.answered" and event.get("by") == "command":
+                step = re.sub(r"^\d+-", "", str(event.get("step")))  # the step's name without its number
+                found.append(f"Decided in your place, in {step}:"
+                             f" {event.get('question')}. The answer: {event.get('file')}")
+    for event in events:
+        kind = event.get("event")
+        if kind == "comments.settled":
+            for answer in event.get("answers", []):
+                if answer.get("outcome") == "not-changed":
+                    found.append(f"A review comment was not changed: {answer.get('title')}"
+                                 f" ({answer.get('url')}). {_short(str(answer.get('text') or ''))}")
+            if event.get("unverified"):
+                found.append(f"{_count(int(event['unverified']), 'fix')} for the review comments of pass"
+                             f" {event.get('pass')} had no verifying round")
+        elif kind == "settle.settled" and event.get("unverified"):
+            found.append(f"{_count(int(event['unverified']), 'fix')} for the follow-ups of pass"
+                         f" {event.get('pass')} had no verifying round")
+        elif kind == "settle.outcome" and event.get("outcome") == "skipped":
+            found.append(f"Follow-up {event.get('number')} was neither fixed nor filed: {event.get('title')}."
+                         f" {_short(str(event.get('text') or ''))}")
+        elif kind == "base.merged" and event.get("conflicts"):
+            files = ", ".join(f"`{name}`" for name in event["conflicts"])
+            found.append(f"`{event.get('base')}` was merged in with conflicts in {files}. The fixer resolved them"
+                         f" in {str(event.get('commit') or '')[:7]}, and no review round read that merge")
+        elif kind == "checks.unchanged":
+            found.append(f"The fixer changed nothing for {event.get('what')}, finding its cause outside the"
+                         f" change: {_short(str(event.get('why') or ''))}")
+    review = run_dir / "review.md"
+    if review.is_file():
+        for finding, title, story in FINDING.findall(review.read_text(encoding="utf-8")):
+            if "dispute accepted" in story:
+                found.append(f"The review's finding {finding} was not changed, on a dispute its reviewer accepted:"
+                             f" {title.strip()}")
+            elif story.rstrip().endswith(("not verified", "not judged")):
+                found.append(f"The review's finding {finding} ended {story.rsplit('→', 1)[-1].strip()}: {title.strip()}")
+    for note in prbody.flaky(events):
+        tests = [str(test) for test in note.get("tests") or []]
+        named = "; ".join(prbody.code(test) for test in tests) if tests else "tests its log does not name"
+        found.append(f"Flaky: {prbody.flaky_gate(note)} passed only on a rerun of {named}")
+    return found
+
+
+def _worth(run_dir: Path, events: list[dict[str, Any]]) -> list[str]:
+    """The summary's "Worth a look" section: always there once a pull request is open,
+    so that "nothing" is said too."""
+
+    found = worth(run_dir, events)
+    if not found and not any(e.get("event") == "pr.opened" for e in events):
+        return []
+    return ["## Worth a look", "",
+            "What the run decided or let pass without you. None of it holds the merge up.", "",
+            *([f"- {line.rstrip('.')}." for line in found] or ["- Nothing."]), ""]
+
+
+def _short(text: str, most: int = 240) -> str:
+    text = " ".join(text.split())
+    return text if len(text) <= most else text[:most].rsplit(" ", 1)[0] + "…"
+
+
+def _count(n: int, noun: str) -> str:
+    plural = "es" if noun.endswith(("x", "s")) else "s"
+    return f"{n} {noun}" if n == 1 else f"{n} {noun}{plural}"
 
 
 def _record(run_dir: Path) -> dict[str, Any]:

@@ -94,3 +94,70 @@ class SummaryTest(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class WorthALookTest(SummaryTest):
+    """What the run decided or let pass without the user, for them to read before a merge."""
+
+    def worth(self) -> str:
+        text = summary.write(self.run.path)
+        return text.split("## Worth a look\n", 1)[1].split("\n## ", 1)[0] if "## Worth a look" in text else ""
+
+    def test_it_is_left_out_before_there_is_a_pull_request_and_says_nothing_after(self):
+        self.run.event("run.start")
+        self.assertEqual(self.worth(), "")
+        self.run.event("pr.opened", url="https://github.com/o/r/pull/9", number=9)
+        self.assertIn("None of it holds the merge up.", self.worth())
+        self.assertIn("- Nothing.", self.worth())
+
+    def test_only_what_was_answered_after_the_agreement_was_sealed(self):
+        self.run.event("agent.answered", step="01-spec", question="Question 1 of 4", file="/r/a1.md", by="command")
+        self.run.event("spec.sealed")
+        self.run.event("agent.answered", step="13-settle-1-review-1", question="Confirm follow-up verdict",
+                       file="/r/a2.md", by="command")
+        self.run.event("agent.answered", step="14-fix", name="fix-w1")  # the user answered in the tab
+        found = self.worth()
+        self.assertIn("- Decided in your place, in settle-1-review-1: Confirm follow-up verdict. The answer: /r/a2.md.", found)
+        self.assertNotIn("Question 1 of 4", found)
+        self.assertEqual(found.count("Decided in your place"), 1)
+
+    def test_what_was_declined_or_went_unverified(self):
+        self.run.event("comments.settled", **{"pass": 1}, unverified=2, answers=[
+            {"outcome": "fixed", "title": "Qualify the sentence", "url": "u1", "text": "done"},
+            {"outcome": "not-changed", "title": "Rename the helper", "url": "https://x/r1", "text": "The agreement\nkeeps the name."},
+        ])
+        self.run.event("settle.settled", **{"pass": 1}, unverified=1)
+        self.run.event("settle.outcome", number=2, title="Tidy the table", outcome="skipped", text="covered by #12")
+        self.run.event("settle.outcome", number=3, title="Move a comment", outcome="fixed", commit="abc")
+        (self.run.path / "review.md").write_text(
+            "# Review: passed\n\n## Findings\n\n"
+            "- **R1-1** minor · spec · `a.go:3` · Stale comment in runROPC\n  fixed in 1d14667 → not verified\n"
+            "- **R1-2** significant · spec · `b.go:9` · The limit is off by one\n  disputed → dispute accepted (round 2)\n"
+            "- **R1-3** minor · standards · Missing test\n  fixed in 1d14667 → resolved (round 2)\n"
+        )
+        found = self.worth()
+        for part in (
+            "- A review comment was not changed: Rename the helper (https://x/r1). The agreement keeps the name.",
+            "- 2 fixes for the review comments of pass 1 had no verifying round.",
+            "- 1 fix for the follow-ups of pass 1 had no verifying round.",
+            "- Follow-up 2 was neither fixed nor filed: Tidy the table. covered by #12.",
+            "- The review's finding R1-1 ended not verified: Stale comment in runROPC.",
+            "- The review's finding R1-2 was not changed, on a dispute its reviewer accepted: The limit is off by one.",
+        ):
+            self.assertIn(part, found)
+        for absent in ("Qualify the sentence", "Move a comment", "R1-3"):
+            self.assertNotIn(absent, found)
+
+    def test_a_merge_the_fixer_resolved_a_check_left_alone_and_flaky_tests(self):
+        self.run.event("base.merged", base="main", commit="91d120de497a", conflicts=["src/handler_token.go"])
+        self.run.event("base.merged", base="main", commit="aaaaaaaaaaaa", conflicts=[])  # a clean one is not worth a line
+        self.run.event("checks.unchanged", what="the CI checks", why="main fails this test too", label="ci-1")
+        self.run.event("last_gates.passed", attempt=1, flaky=[
+            {"gate": "e2e", "tests": ["a.spec.ts:340 › finishes"], "count": 1, "log": "/r/e2e.log"}])
+        found = self.worth()
+        self.assertIn("- `main` was merged in with conflicts in `src/handler_token.go`. The fixer resolved them in"
+                      " 91d120d, and no review round read that merge.", found)
+        self.assertEqual(found.count("was merged in with conflicts"), 1)
+        self.assertIn("- The fixer changed nothing for the CI checks, finding its cause outside the change: main fails"
+                      " this test too.", found)
+        self.assertIn("- Flaky: the last gate `e2e` passed only on a rerun of `a.spec.ts:340 › finishes`.", found)

@@ -114,6 +114,13 @@ is posted, pushed, or merged until you pick it (see
    deletes the issue's branch once its pull request is merged. An unmerged branch
    stays.
 
+Each run keeps a `summary.md` in its folder. Under "Worth a look" it lists what the
+run decided or let pass without you, none of which holds the merge up: a question
+answered in your place after the agreement was sealed, a review comment or finding
+that was not changed, a fix no round verified, a follow-up neither fixed nor filed, a
+merge of the base whose conflicts the fixer resolved, a failing check whose cause is
+outside the change, and tests that passed only on a rerun.
+
 Every step is recorded: prompts, results, agents' transcripts, check output, and an
 event log, under `~/placido/runs/`. A run that stops, or that you stop with Ctrl+C,
 resumes where it left off when you run the same command again.
