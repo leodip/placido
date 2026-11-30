@@ -3,6 +3,7 @@ import json
 import subprocess
 import tempfile
 import unittest
+from unittest import mock
 from pathlib import Path
 
 from placido import config, driver, github, runlog, spec
@@ -27,6 +28,8 @@ class FakeGh:
         self.repo: Path | None = None  # the pull request's head is this checkout's HEAD
         self.lag = 0  # after each push, how many polls GitHub still has the previous head
         self.behind = 0
+        self.conflicting = False  # whether GitHub says the pull request conflicts with its base
+        self.state = "OPEN"  # the pull request's state, as GitHub has it
 
     def __call__(self, argv, timeout=None):
         self.calls.append(argv)
@@ -47,6 +50,10 @@ class FakeGh:
             return Result(0, f"https://github.com/leodip/goiabada/issues/{argv[3]}#issuecomment-9001\n")
         if what == "pr comment":
             return Result(0, f"https://github.com/leodip/goiabada/pull/{argv[3]}#issuecomment-9002\n")
+        if what == "pr view" and "state" in argv:
+            return Result(0, self.state + "\n")
+        if what == "pr view" and "mergeable" in argv:
+            return Result(0, "CONFLICTING\n" if self.conflicting else "MERGEABLE\n")
         if what == "pr view":
             if self.behind:
                 self.behind -= 1
@@ -101,7 +108,8 @@ class DeliverCase(unittest.TestCase):
 
     def ctx(self) -> driver.Context:
         cfg = self.tmp / "config.toml"
-        cfg.write_text('[commands.full]\nrun = "test -f ok.txt"\n[gates]\nfinal = ["full"]\n')
+        cfg.write_text('[commands.full]\nrun = "test -f ok.txt"\n[gates]\nfinal = ["full"]\n'
+                       "[followups]\nsettle = false\n")  # settling them has tests of its own (test_settle.py)
         return driver.Context(self.run, self.fixer, None, config.load(cfg),
                               config.AgentSpec("claude", "opus", "high"), self.repo, {})
 
@@ -170,7 +178,7 @@ class DeliverTest(DeliverCase):
             self.assertNotIn(run_detail, body)
         self.assertNotIn("#999", body.split("\n\n")[0])
         self.assertIn("Built by placido", body)
-        self.assertEqual(self.gh.made("issue create"), 0)  # placido files no issues
+        self.assertEqual(self.gh.made("issue create"), 0)  # delivery files none: settling does
         comment = self.gh.bodies["pr comment"]
         self.assertIn("### 1. Expose the limit in metrics\n\nLeft out because: separate feature", comment)
         self.assertIn("gh issue create --title 'Expose the limit in metrics' --body-file ", comment)
@@ -195,8 +203,17 @@ class DeliverTest(DeliverCase):
         self.gh.checks = [[check("build", "fail")], [check("build", "pass")]]
         self.assertEqual(self.deliver(), "green")
         self.assertEqual([e["outcome"] for e in self.events("ci.result")], ["red", "green"])
-        self.assertEqual(self.gh.made("pr view"), 6)  # three polls after each push
+        polls = sum(1 for argv in self.gh.calls if "headRefOid" in argv)
+        self.assertEqual(polls, 6)  # three polls after each push
         self.assertEqual(self.gh.made("pr checks"), 2)
+
+    def test_a_pull_request_that_conflicts_with_its_base_is_not_green(self):
+        # GitHub runs no workflow on it, so the only check is one from elsewhere (#958).
+        self.gh.conflicting = True
+        self.gh.checks = [[{"name": "CodeRabbit", "bucket": "skipping", "workflow": "", "link": "https://coderabbit.ai"}]]
+        self.assertEqual(self.deliver(), "conflict")
+        self.assertEqual([e["outcome"] for e in self.events("ci.result")], ["conflict"])
+        self.assertEqual(self.fixer.prompts, [])
 
     def test_a_pull_request_stuck_on_the_previous_commit_is_still_pending(self):
         self.gh.lag = 10**6
@@ -471,3 +488,101 @@ class FoldedTest(unittest.TestCase):
                 "- #9: the rest of it, which #10 left.\n"
             )
             self.assertEqual(github.folded_issues(folder), [5, 9])
+
+
+class BaseMergeTest(DeliverCase):
+    """A pull request that conflicts with its base takes the base in (#958)."""
+
+    def setUp(self) -> None:
+        super().setUp()
+        self.origin = self.tmp / "origin.git"
+        sh(self.tmp, "git", "clone", "-q", "--bare", str(self.repo), str(self.origin))
+        sh(self.repo, "git", "remote", "set-url", "origin", str(self.origin))
+        sh(self.repo, "git", "switch", "-q", "-c", "placido/439-rate-limit")
+        (self.repo / "README").write_text("hi from the change\n")
+        sh(self.repo, "git", "commit", "-qam", "the change")
+
+    def merged_elsewhere(self, file: str, text: str) -> None:
+        other = self.tmp / "other"
+        sh(self.tmp, "git", "clone", "-q", str(self.origin), str(other))
+        (other / file).write_text(text)
+        sh(other, "git", "add", "-A")
+        sh(other, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qm", "another pull request (#7)")
+        sh(other, "git", "push", "-q", "origin", "HEAD:main")
+
+    def test_a_base_that_merges_cleanly_is_committed_with_no_fixer(self):
+        self.merged_elsewhere("OTHER", "theirs\n")
+        self.assertTrue(github.take_in_base(self.ctx(), self.fixer))
+        self.assertEqual(self.fixer.prompts, [])
+        self.assertEqual((self.repo / "OTHER").read_text(), "theirs\n")
+        self.assertEqual((self.repo / "README").read_text(), "hi from the change\n")
+        self.assertEqual(len(sh(self.repo, "git", "rev-list", "--parents", "-1", "HEAD").split()), 3)  # a merge
+        self.assertEqual(self.events("base.merged")[0]["conflicts"], [])
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain"), "")
+
+    def test_conflicts_go_to_the_fixer_and_its_resolution_is_the_merge_commit(self):
+        self.merged_elsewhere("README", "hi from another pull request\n")
+        fixer = self.fixer
+
+        def resolve(role, agent, task, name=None, check=None, ask=None, **kwargs):
+            (self.repo / "README").write_text("hi from the change and from another pull request\n")
+            return FakeFixer.__call__(fixer, role, agent, task, name=name, check=check, ask=ask, **kwargs)
+
+        ctx = self.ctx()
+        ctx.runner = resolve
+        self.assertTrue(github.take_in_base(ctx, fixer))
+        self.assertIn("the merge of main into this branch, which has conflicts", fixer.prompts[0])
+        notes = (self.run.path / "base-merge" / "1" / "conflicts.md").read_text()
+        self.assertIn("- `README`", notes)
+        self.assertIn("another pull request (#7)", notes)
+        self.assertEqual(len(sh(self.repo, "git", "rev-list", "--parents", "-1", "HEAD").split()), 3)
+        self.assertEqual((self.repo / "README").read_text(), "hi from the change and from another pull request\n")
+        self.assertEqual(self.events("base.merged")[0]["conflicts"], ["README"])
+
+    def test_a_merge_the_fixer_does_not_finish_is_aborted_and_the_worktree_is_as_it_was(self):
+        self.merged_elsewhere("README", "hi from another pull request\n")
+        head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.fixer.repairs = [False]  # it never writes what the gate checks, so its result is refused
+        self.assertFalse(github.take_in_base(self.ctx(), self.fixer))
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "HEAD"), head)
+        self.assertEqual(sh(self.repo, "git", "status", "--porcelain", "--untracked-files=no"), "")
+        self.assertEqual(len(self.events("base.merge_failed")), 1)
+
+    def test_an_ended_run_is_unfinished_while_its_open_pull_request_conflicts(self):
+        ctx = self.ctx()
+        self.assertEqual(github.unfinished(ctx, self.hub), "")  # no pull request yet
+        self.run.event("pr.opened", url="https://github.com/leodip/goiabada/pull/461", number=461)
+        self.assertEqual(github.unfinished(ctx, self.hub), "")  # it merges as it is
+        self.gh.conflicting = True
+        self.assertEqual(github.unfinished(ctx, self.hub), "pull request #461 conflicts with main")
+        self.gh.state = "MERGED"
+        self.assertEqual(github.unfinished(ctx, self.hub), "")
+
+    def test_an_ended_run_is_unfinished_while_follow_ups_are_not_settled(self):
+        from dataclasses import replace
+
+        ctx = self.ctx()
+        ctx.settings = replace(ctx.settings, followups=config.Followups())  # the project settles them
+        self.run.event("pr.opened", url="https://github.com/leodip/goiabada/pull/461", number=461)
+        self.assertEqual(github.unfinished(ctx, self.hub), "1 follow-up of pull request #461 is not settled")
+        self.run.event("settle.outcome", ident="F1", number=1, outcome="filed")
+        self.assertEqual(github.unfinished(ctx, self.hub), "")
+
+    def test_a_conflicting_pull_request_is_merged_pushed_and_checked_again(self):
+        self.merged_elsewhere("OTHER", "theirs\n")
+        gh = self.gh
+        gh.conflicting = True
+        gh.checks = [[check("CodeRabbit", "skipping")], [check("build", "pass")]]
+        pushed = FakeGh.__call__
+
+        def call(argv, timeout=None):
+            if argv[0] == "git" and gh.made("pr create"):
+                gh.conflicting = False  # the push of the merge: GitHub no longer sees a conflict
+            return pushed(gh, argv, timeout)
+
+        self.hub = github.GitHub("leodip/goiabada", self.repo, call)
+        with mock.patch.object(github.start, "origin_repo", return_value="leodip/goiabada"):  # the origin is local here
+            self.assertEqual(self.deliver(), "green")
+        self.assertEqual([e["outcome"] for e in self.events("ci.result")], ["conflict", "green"])
+        self.assertEqual(len(self.events("base.merged")), 1)
+        self.assertEqual(len(self.events("github.pushed")), 2)

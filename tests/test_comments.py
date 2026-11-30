@@ -391,9 +391,16 @@ class LimitsTest(CommentsCase):
         self.runner.reviews.append(
             {"findings": [finding(1, severity)], "comments": [{"source": "T1", "title": "a", "finding": "R1-1"}]},
         )
-        if severity != "minor":
-            self.runner.reviews.append({"findings": [], "verdicts": [{"id": "R1-1", "verdict": "resolved"}]})
+        self.runner.reviews.append({"findings": [], "verdicts": [{"id": "R1-1", "verdict": "resolved"}]})
         self.runner.fixes.append({"answers": {"R1-1": "fixed"}, "change": "code"})
+
+    def test_a_minor_fix_is_verified_too_since_the_pull_request_is_open(self):
+        self.hub.threads = [thread(101)]
+        self.fixed("minor")
+        self.assertEqual(self.answer(), "green")
+        self.assertEqual([c[2] for c in self.runner.calls if c[2].startswith("comments-")],
+                         ["comments-1-review-1", "comments-1-fix-1", "comments-1-review-2"])
+        self.assertEqual(self.events("comments.settled")[0]["unverified"], 0)
 
     def comment_after_each_ci(self, *ids: int) -> None:
         later = list(ids)

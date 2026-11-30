@@ -22,7 +22,10 @@ DEFAULT_MODELS = {"claude": "opus", "codex": "gpt-6.2-sol", "agy": "gemini-4-neo
 DEFAULTS: dict[str, Any] = {
     "project": {"base": "main", "setup": "", "teardown": ""},
     "commands": {},
-    "gates": {"slice": [], "final": [], "last": []},
+    # `fix` is what a fix is checked with before placido commits it (the review's, the
+    # review comments', a follow-up's); without it, the slice gates. A project whose
+    # slices run only its quick checks names its tests here (decided 2026-11-30).
+    "gates": {"slice": [], "final": [], "last": [], "fix": []},
     "roles": {
         # The interview on Fable, the most capable Claude: every later step trusts the
         # agreement, and the vet found 1-3 problems in each of the six Opus agreements it
@@ -67,6 +70,13 @@ DEFAULTS: dict[str, Any] = {
     # default; decided 2026-11-19, as Codex's security review came after CI on Goiabada's
     # #868).
     "review_comments": {"accounts": [], "passes": 2, "max_passes": 5, "wait": "0s"},
+    # What a run does with the work it left out, once CI has concluded on the pull request
+    # and the review comments are answered: settle each piece (fix the small and near ones
+    # on the branch, in up to `passes` passes; file the rest as issues), or, with `settle`
+    # off, leave them all drafted on the pull request for the user. `repos` names other
+    # repositories placido may file an issue in, when a follow-up belongs to one (decided
+    # 2026-11-30, after #958 ended with a one-comment follow-up left drafted).
+    "followups": {"settle": True, "passes": 2, "repos": []},
     # `placido pr`: two reviewers from different vendors, one after the other; the gates
     # placido runs once for both (none named: the slice and the final gates); and the
     # paths setup and the gates run on this machine, which a pull request changes only as
@@ -200,6 +210,15 @@ class ReviewComments:
 
 
 @dataclass(frozen=True)
+class Followups:
+    """What a run does with the work it left out of its change."""
+
+    settle: bool = True  # fix or file each follow-up, rather than leave them drafted on the pull request
+    passes: int = 2  # passes that may fix; a later one only files or skips
+    repos: tuple[str, ...] = ()  # other repositories (owner/name) placido may file an issue in
+
+
+@dataclass(frozen=True)
 class Config:
     source: Path | None
     base: str
@@ -208,7 +227,7 @@ class Config:
     commands: dict[str, Command]
     slice_gates: tuple[str, ...]  # gates (command names, maybe with arguments) run after each slice, before its commit
     final_gates: tuple[str, ...]  # gates run before the final review
-    last_gates: tuple[str, ...]  # gates run after the review, before the push
+    last_gates: tuple[str, ...]  # gates run last of all, on the code the pull request ends with
     roles: dict[str, Role]
     test_first: bool
     mutations: int  # killed mutations each slice needs; 0 turns mutation checks off
@@ -219,6 +238,8 @@ class Config:
     pr: PRSettings
     ci_wait: int = 3600  # seconds to wait for the pull request's CI to conclude
     review_comments: ReviewComments = ReviewComments()
+    followups: Followups = Followups()
+    fix_gates: tuple[str, ...] | None = None  # gates a fix is checked with; None: the slice gates
 
 
 def _duration_setting(limits: dict[str, Any], key: str) -> int:
@@ -358,6 +379,12 @@ def _commands(data: dict[str, Any]) -> dict[str, Command]:
     return commands
 
 
+def fix_gates(settings: Config) -> tuple[str, ...]:
+    """The gates a fix is checked with before placido commits it."""
+
+    return settings.slice_gates if settings.fix_gates is None else settings.fix_gates
+
+
 def _gates(data: dict[str, Any], commands: dict[str, Command]) -> dict[str, tuple[str, ...]]:
     gates = _table(data, "gates", tuple(DEFAULTS["gates"]))
     resolved = {}
@@ -368,6 +395,8 @@ def _gates(data: dict[str, Any], commands: dict[str, Command]) -> dict[str, tupl
         for name in names:
             _known_gate(f"gates.{key}", name, commands)
         resolved[key] = tuple(names)
+    if "fix" not in gates:
+        resolved["fix"] = resolved["slice"]
     return resolved
 
 
@@ -440,6 +469,16 @@ def _review_comments(data: dict[str, Any]) -> ReviewComments:
     return ReviewComments(tuple(a.strip() for a in accounts), passes, most, seconds)
 
 
+def _followups(data: dict[str, Any]) -> Followups:
+    table = _table(data, "followups", tuple(DEFAULTS["followups"]))
+    settle = _typed(table, "settle", DEFAULTS["followups"]["settle"], "followups")
+    passes = _typed(table, "passes", DEFAULTS["followups"]["passes"], "followups")
+    repos = table.get("repos", [])
+    if not isinstance(repos, list) or not all(isinstance(r, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", r) for r in repos):
+        raise ConfigError("followups.repos: must be a list of repositories, each as owner/name")
+    return Followups(settle, passes, tuple(repos))
+
+
 def _resolve(data: dict[str, Any], source: Path | None) -> Config:
     _only(data, tuple(DEFAULTS), "config")
     project = _table(data, "project", tuple(DEFAULTS["project"]))
@@ -481,10 +520,12 @@ def _resolve(data: dict[str, Any], source: Path | None) -> Config:
         ci_wait=ci_seconds,
         pr=_pr(data, commands, gates, fallback),
         review_comments=_review_comments(data),
+        followups=_followups(data),
         commands=commands,
         slice_gates=gates["slice"],
         final_gates=gates["final"],
         last_gates=gates["last"],
+        fix_gates=gates["fix"],
         **lifecycle,
     )
 
@@ -531,6 +572,7 @@ def describe(config: Config, start: Path) -> str:
         f"slice  {', '.join(config.slice_gates) or '-'}",
         f"final  {', '.join(config.final_gates) or '-'}",
         f"last   {', '.join(config.last_gates) or '-'}",
+        f"fix    {', '.join(fix_gates(config)) or '-'}",
         "",
         "[roles]",
     ]
@@ -559,6 +601,9 @@ def describe(config: Config, start: Path) -> str:
         "review_comments.passes": config.review_comments.passes,
         "review_comments.max_passes": config.review_comments.max_passes,
         "review_comments.wait": format_duration(config.review_comments.wait),
+        "followups.settle": config.followups.settle,
+        "followups.passes": config.followups.passes,
+        "followups.repos": ", ".join(config.followups.repos) or "-",
     }
     width = max(len(key) for key in settings)
     lines += ["", "[settings]"]
@@ -582,6 +627,8 @@ class UserConfig:
     email: Email
     source: Path | None
     then_run: bool = False  # [spec] then_run: go on with `placido run` once the agreement is sealed
+    ask_command: str = ""  # [questions] command: answers an agent's question in the user's place (placido/tell.py)
+    notify_command: str = ""  # [notify] command: told what happens in a run, one event at a time
 
 
 def user_config_path() -> Path:
@@ -604,7 +651,9 @@ def load_user(path: Path | None = None) -> UserConfig:
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigError(f"{path}: {error}") from None
     try:
-        _only(data, ("email", "spec"), "user config")
+        _only(data, ("email", "spec", "questions", "notify"), "user config")
+        ask_command = _typed(_table(data, "questions", ("command",)), "command", "", "questions").strip()
+        notify_command = _typed(_table(data, "notify", ("command",)), "command", "", "notify").strip()
         then_run = _typed(_table(data, "spec", ("then_run",)), "then_run", False, "spec")
         table = _table(data, "email", ("enabled", "to", "from", "api_key_file"))
         enabled = _typed(table, "enabled", False, "email")
@@ -615,4 +664,5 @@ def load_user(path: Path | None = None) -> UserConfig:
                 raise ConfigError(f"email: enabled needs {', '.join(missing)}")
     except ConfigError as error:
         raise ConfigError(f"{path}: {error}") from None
-    return UserConfig(Email(enabled, fields["to"], fields["from"], fields["api_key_file"]), path, then_run)
+    return UserConfig(Email(enabled, fields["to"], fields["from"], fields["api_key_file"]), path, then_run,
+                      ask_command, notify_command)

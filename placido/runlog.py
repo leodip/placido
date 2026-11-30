@@ -10,6 +10,8 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable, Iterator, Mapping, TextIO
 
+from placido import tell
+
 Clock = Callable[[], datetime]
 
 # One writer at a time across threads, such as `placido pr`'s reviewers running at once:
@@ -82,6 +84,7 @@ class Run:
                 log.write(json.dumps(record, ensure_ascii=False) + "\n")
             if self.echo is not None:
                 print(format_event(record), file=self.echo, flush=True)
+        tell.told(self.path, record)
         return record
 
     def progress(self, label: str, seconds: float, said: str = "") -> None:

@@ -1,5 +1,8 @@
-"""Follow-ups: the work a run leaves out of its change, drafted as GitHub issues the
-user files by hand. Placido files none (decided 2026-10-02).
+"""Follow-ups: the work a run leaves out of its change, drafted as GitHub issues.
+Once the review comments are answered, the run settles each one (placido/settle.py):
+it fixes the small and near ones on the branch and files the rest (decided
+2026-11-30, in place of "placido files none" of 2026-10-02). With `[followups] settle`
+off they stay drafted, for the user to file by hand.
 
 Three sources: the drafts the interview wrote beside the agreement
 (`followup-*.md`); the review's follow-ups the user did not fold in, which one
@@ -20,7 +23,9 @@ placido can build the command that files it:
 At delivery all of them go, in full, into one comment on the pull request, each with
 its `gh issue create` command. Answering the review comments adds to that comment
 later, while it still reads as placido wrote it; otherwise the new drafts go into
-another comment, numbered on from the first.
+another comment, numbered on from the first. What became of each is marked under its
+heading, in the line the user's own tools look for (`> **Fixed in this PR at …**`,
+`> **Filed as …**`, `> **Not filed: …**`).
 """
 
 from __future__ import annotations
@@ -105,7 +110,7 @@ def later_items(run_dir: Path) -> list[dict[str, Any]]:
 
     items: list[dict[str, Any]] = []
     for event in runlog.read_events(run_dir):
-        if event.get("event") == "comments.followups":
+        if event.get("event") in ("comments.followups", "settle.followups"):
             items += [item for item in event.get("items", []) if isinstance(item, dict)]
         elif (item := _check_item(event)) is not None:
             items.append(item)
@@ -114,6 +119,73 @@ def later_items(run_dir: Path) -> list[dict[str, Any]]:
 
 def folder(run_dir: Path) -> Path:
     return run_dir / "followups"
+
+
+def ident(found: Draft) -> str:
+    """What names a follow-up for good, whatever number the pull request shows it under:
+    its id, or its file's name for one the interview drafted."""
+
+    return found.key or (found.source.name if found.source else found.title)
+
+
+# ---- what became of each ---------------------------------------------------------------
+
+OUTCOMES = ("fixed", "filed", "skipped", "left")
+TALLY = {"fixed": "fixed in this pull request", "filed": "filed as an issue", "skipped": "not filed",
+         "left": "left for the maintainer"}
+UNSETTLED = "Nothing is filed: open a draft, and run its command to file it."
+SETTLED = re.compile(re.escape(UNSETTLED) + r"|Settled so far: [^\n]*")
+HEADING = re.compile(r"^### (\d+)\. ")
+
+
+def outcomes(run_dir: Path) -> dict[str, dict[str, Any]]:
+    """What became of each follow-up the run settled, by its ident (placido/settle.py)."""
+
+    return {str(e.get("ident")): e for e in runlog.read_events(run_dir) if e.get("event") == "settle.outcome"}
+
+
+def outcome_line(outcome: dict[str, Any]) -> str:
+    """The line under a follow-up's heading that says what became of it. One that starts
+    with `> **` is settled, for the user's own tools too; one left for the maintainer
+    does not, so those tools still take it up."""
+
+    kind, text = outcome.get("outcome"), _sentence(str(outcome.get("text") or ""))
+    if kind == "fixed":
+        return f"> **Fixed in this PR at {str(outcome.get('commit') or '')[:7]}.** {text}".rstrip()
+    if kind == "filed":
+        return f"> **Filed as {outcome.get('issue')}.**"
+    if kind == "skipped":
+        return f"> **Not filed: {text}**"
+    return f"> Left for the maintainer: {text}"
+
+
+def _sentence(text: str) -> str:
+    text = " ".join(text.split())
+    return text if not text or text[-1] in ".!?)`" else text + "."
+
+
+def mark(text: str, settled: dict[int, dict[str, Any]]) -> str:
+    """A follow-ups comment with each settled item's outcome under its heading, by the
+    item's number, and its opening saying how many ended which way. A line someone
+    already put under a heading stays as it is."""
+
+    lines = text.split("\n")
+    out: list[str] = []
+    shown: list[str] = []
+    for n, line in enumerate(lines):
+        out.append(line)
+        found = HEADING.match(line)
+        number = int(found.group(1)) if found else 0
+        if number not in settled:
+            continue
+        shown.append(str(settled[number].get("outcome")))
+        after = next((later for later in lines[n + 1:] if later.strip()), "")
+        if not after.startswith(">"):
+            out += ["", outcome_line(settled[number])]
+    if not shown:
+        return text
+    tally = ", ".join(f"{count} {TALLY[kind]}" for kind in OUTCOMES if (count := shown.count(kind)))
+    return SETTLED.sub(f"Settled so far: {tally}; each item says what became of it.", "\n".join(out), count=1)
 
 
 def all_drafts(run_dir: Path) -> list[Draft]:
@@ -393,4 +465,6 @@ def comment(run_dir: Path, pr: str, start: int = 0, first: str = "") -> tuple[st
             parts += [" · ".join(meta), ""]
         parts += ["> " + line if line.strip() else ">" for line in found.body.splitlines()]
         parts += ["", "```bash", command, "```", "", "</details>"]
-    return "\n".join(parts) + "\n", drafts
+    done = outcomes(run_dir)
+    settled = {n: done[ident(found)] for n, found in enumerate(drafts, 1) if ident(found) in done}
+    return mark("\n".join(parts) + "\n", settled), drafts

@@ -11,7 +11,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 
-from placido import alerts, codexd, decisions, outcomes, runlog, status
+from placido import alerts, codexd, decisions, outcomes, runlog, status, tell
 from placido.config import AgentSpec
 from placido.herdr import UNANSWERED, Herdr, HerdrError
 
@@ -101,6 +101,33 @@ When you have finished, write your result to this file:
 {result}
 
 Placido takes that file as the sign that you are done, so write it last.
+"""
+
+# Added to every prompt when the user has an answer command (placido/tell.py): the
+# agent's questions go to it, and nobody has to come to the agent's tab.
+ASKING = """
+
+---
+
+**Questions go to an answerer, not to this conversation.** In this run somebody
+answers in the user's place, and passes on to the user only what needs them. Wherever
+your skill says to ask the user, to wait for the user in this conversation, or to
+write a `Blocked:` result:
+
+1. Write the question to a file in {step}: what it is about, what happens today, the
+   options with what each breaks and for whom, and your recommendation with its
+   reasoning. One question a file. Whoever answers has not read the code. What your
+   skill has you tell the user before the first question, such as an interview's
+   read-back with its assumptions, goes the same way: its answer says which
+   assumptions are objected to.
+2. Run `placido ask <file>`. What it prints is the answer, and it says who decided:
+   the user, or their deputy. If it ends with `STILL WAITING` (exit 3), run the same
+   command again, as often as needed; give your shell tool its longest timeout.
+3. Record the answer where your skill says a decision is recorded, with who decided,
+   and go on with your work in this same turn.
+
+Never stop to wait for the user here: nobody is watching this tab. Only if
+`placido ask` itself fails, ask as your skill says.
 """
 
 # Dialog footers. Herdr reported the agent idle under Claude Code's bypass-mode warning
@@ -404,7 +431,8 @@ class Step:
     def _new_step(self, name: str, task: str, folder: Path | None = None) -> tuple[Path, Path, Path]:
         folder = folder or self.run.new_step_dir(name)
         prompt, result = folder / "prompt.md", folder / "result.md"
-        prompt.write_text(task.rstrip() + FOOTER.format(result=result), encoding="utf-8")
+        asking = ASKING.format(step=folder) if tell.ask_command() else ""
+        prompt.write_text(task.rstrip() + asking + FOOTER.format(result=result), encoding="utf-8")
         return folder, prompt, result
 
     def _conduct(

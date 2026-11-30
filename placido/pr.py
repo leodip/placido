@@ -260,7 +260,7 @@ def create_run(
     )
     run.event("run.start", project=root.name, issue=issue_id(pr.number), source=pr.url, base=pr.base)
     try:
-        worktree = herdr.create_worktree(root, branch, pr_ref(pr.number), issue_id(pr.number))
+        worktree = herdr.create_worktree(root, branch, pr_ref(pr.number), f"{root.name} PR #{pr.number}")
     except HerdrError as error:
         run.event("worktree.failed", error=str(error))
         run.event("run.end", outcome="failed", reason="worktree")

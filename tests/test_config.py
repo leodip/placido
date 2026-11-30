@@ -361,6 +361,42 @@ class PRSettingsTest(unittest.TestCase):
         self.assertIn("host paths .placido, .claude, .codex, .agents, .gemini, .mcp.json", text)
 
 
+class FixGatesTest(unittest.TestCase):
+    COMMANDS = '[commands.vet]\nrun = "true"\n[commands.unit]\nrun = "true"\n'
+
+    def test_a_fix_is_checked_with_the_slice_gates_unless_the_project_names_others(self):
+        same = load_text(self.COMMANDS + '[gates]\nslice = ["vet"]\n')
+        self.assertEqual(config.fix_gates(same), ("vet",))
+        own = load_text(self.COMMANDS + '[gates]\nslice = ["vet"]\nfix = ["vet", "unit"]\n')
+        self.assertEqual((own.slice_gates, config.fix_gates(own)), (("vet",), ("vet", "unit")))
+        none = load_text(self.COMMANDS + '[gates]\nslice = ["vet"]\nfix = []\n')
+        self.assertEqual(config.fix_gates(none), ())
+
+    def test_a_fix_gate_must_be_a_command(self):
+        with self.assertRaises(config.ConfigError):
+            load_text(self.COMMANDS + '[gates]\nfix = ["nope"]\n')
+
+    def test_the_fixer_is_told_the_fix_gates_and_its_fix_is_checked_with_them(self):
+        from placido import review
+
+        own = load_text(self.COMMANDS + '[gates]\nslice = ["vet"]\nfix = ["vet", "unit"]\n')
+        self.assertEqual(review._no_mutations(own).slice_gates, ("vet", "unit"))
+        with tempfile.TemporaryDirectory() as tmp:
+            run = Path(tmp)
+            (run / "run.json").write_text("{}")
+            task = review.fixer_prompt(run, run, run, run / "open.json", run / "review.md", own)
+        self.assertIn("- **Gates:** vet, unit.", task)
+
+
+class FollowupsSettingsTest(unittest.TestCase):
+    def test_follow_ups_are_settled_unless_the_project_says_otherwise(self):
+        self.assertEqual(load_text("").followups, config.Followups(True, 2, ()))
+        cfg = load_text('[followups]\nsettle = false\npasses = 1\nrepos = ["o/tool"]\n')
+        self.assertEqual(cfg.followups, config.Followups(False, 1, ("o/tool",)))
+        with self.assertRaises(config.ConfigError):
+            load_text('[followups]\nrepos = ["not a repository"]\n')
+
+
 class ReviewCommentsTest(unittest.TestCase):
     def test_off_by_default(self):
         c = config.load(None)

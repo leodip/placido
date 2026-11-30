@@ -9,7 +9,8 @@ from pathlib import Path
 from unittest import mock
 
 from placido import cli, doctor, runlog, start, status
-from placido.herdr import Herdr, HerdrError, Worktree
+from placido import herdr as herdr_module
+from placido.herdr import Herdr, HerdrError
 from placido.proc import Result
 
 
@@ -36,6 +37,8 @@ class FakeHerdr:
 
     def __init__(self, worktrees: Path) -> None:
         self.worktrees = worktrees
+        herdr_module.WORKTREES[0] = worktrees  # where placido makes the checkouts
+        self.made = 1  # workspaces made so far, numbered on from w2
         self.calls: list[list[str]] = []
         self.fail: dict[str, Result] = {}
         self.fail_once: dict[str, Result] = {}  # failed the first time only
@@ -51,33 +54,20 @@ class FakeHerdr:
             return self.fail[command]
         if command == "tab create":
             return Result(0, json.dumps({"result": {"root_pane": {"pane_id": "w2:p9"}}}))
-        if command == "worktree create":
-            opts = dict(zip(argv[3::2], argv[4::2]))
-            path = self.worktrees / opts["--branch"].replace("/", "-")
-            sh(Path(opts["--cwd"]), "git", "worktree", "add", "-q", "-b", opts["--branch"], str(path), opts["--base"])
-            self.last_worktree = path
+        if argv[0] == "git":  # placido makes and removes the checkout itself
+            done = subprocess.run(argv, capture_output=True, text=True)
+            if done.returncode == 0 and argv[3:5] == ["worktree", "add"]:
+                self.last_worktree = Path(argv[-2])
+            return Result(done.returncode, (done.stdout + done.stderr).strip())
+        if command == "workspace create":
+            self.made += 1
+            name = f"w{self.made}"
             return Result(0, json.dumps({"result": {
-                "worktree": {"path": str(path), "branch": opts["--branch"]},
-                "workspace": {"workspace_id": "w2"},
-                "root_pane": {"pane_id": "w2:p1"},
+                "workspace": {"workspace_id": name}, "tab": {"tab_id": f"{name}:t1"},
+                "root_pane": {"pane_id": f"{name}:p1"},
             }}))
-        if command == "worktree remove":
-            # Herdr refuses a dirty checkout without --force, and closes the workspace.
-            path = self.last_worktree
-            if sh(path, "git", "status", "--porcelain") and "--force" not in argv:
-                return Result(1, json.dumps({"error": {
-                    "code": "dirty_worktree_requires_force", "message": "contains modified files"}}))
-            repo = Path(sh(path, "git", "rev-parse", "--path-format=absolute", "--git-common-dir")).parent
-            sh(repo, "git", "worktree", "remove", *(["--force"] if "--force" in argv else []), str(path))
-            return Result(0, json.dumps({"result": {"type": "worktree_removed", "path": str(path)}}))
         if command in ("workspace report-metadata",):
             return Result(0, "")
-        if command == "worktree open":
-            opts = dict(zip(argv[3::2], argv[4::2]))
-            return Result(0, json.dumps({"result": {
-                "worktree": {"path": opts["--path"], "branch": "placido/01-shout-flag"},
-                "workspace": {"workspace_id": "w3"}, "root_pane": {"pane_id": "w3:p1"},
-            }}))
         if command == "pane get":
             return Result(0, json.dumps({"result": {"pane": {"pane_id": argv[3], "tab_id": argv[3].split(":")[0] + ":t1"}}}))
         if command == "workspace list":
@@ -130,7 +120,7 @@ class StartTest(StartTestCase):
             ["run.start", "worktree.created", "setup.start", "setup.end", "run.ready", "workspace.focused",
              "spec.launched"],
         )
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         self.assertTrue((worktree / "setup-ran").exists(), "setup runs inside the worktree")
         self.assertFalse((repo / "setup-ran").exists())
         self.assertEqual(sh(worktree, "git", "branch", "--show-current"), "placido/01-shout-flag")
@@ -179,7 +169,7 @@ class StartTest(StartTestCase):
         self.assertEqual(run.path.parent.name, "439-rate-limiter-split")
         self.assertEqual(calls[0][3:6], ["439", "--repo", "leodip/goiabada"])
         self.assertIn("Do it.", (run.path / "issue.md").read_text())
-        worktree = self.tmp / "worktrees" / "placido-439-rate-limiter-split"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-439-rate-limiter-split"
         self.assertEqual(sh(worktree, "git", "branch", "--show-current"), "placido/439-rate-limiter-split")
         first = next(runlog.read_events(run.path))
         self.assertEqual(first["source"], "https://github.com/leodip/goiabada/issues/439")
@@ -187,7 +177,7 @@ class StartTest(StartTestCase):
     def test_project_root_from_inside_a_worktree(self):
         repo = make_repo(self.tmp)
         self.start("01", repo)
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         self.assertEqual(start.project_root(worktree), repo)
         self.assertEqual(start.project_root(repo / "issues"), repo)
 
@@ -196,15 +186,22 @@ class StartTest(StartTestCase):
         run = self.start("02", repo, cwd=repo / "issues")
         self.assertEqual(run.path.parent.name, "02-many-names")
 
-    def test_herdr_gets_the_branch_base_and_label(self):
+    def test_the_issue_gets_a_checkout_and_a_workspace_of_its_own_named_for_it(self):
         repo = make_repo(self.tmp)
         self.start("01", repo)
-        create = next(argv for argv in self.fake.calls if argv[1:3] == ["worktree", "create"])
-        self.assertEqual(
-            create[3:],
-            ["--cwd", str(repo), "--branch", "placido/01-shout-flag", "--base", "main",
-             "--label", "01-shout-flag", "--no-focus"],
-        )
+        path = str(self.tmp / "worktrees" / "proj" / "placido-01-shout-flag")
+        self.assertIn(["git", "-C", str(repo), "worktree", "add", "-q", "-b", "placido/01-shout-flag", path, "main"],
+                      self.fake.calls)
+        # A workspace of Herdr's own, at the top of the sidebar: never `herdr worktree`, which
+        # Herdr lists under the repository's workspace.
+        self.assertIn(["herdr", "workspace", "create", "--cwd", path, "--label", "01-shout-flag", "--no-focus"],
+                      self.fake.calls)
+        self.assertIn(["herdr", "tab", "rename", "w2:t1", "placido"], self.fake.calls)  # its first tab: placido's shell
+        self.assertFalse(any(argv[:2] == ["herdr", "worktree"] for argv in self.fake.calls))
+
+    def test_a_numbered_issue_is_labelled_with_the_project_and_its_number(self):
+        self.assertEqual(start.workspace_label("goiabada", "908-keep-2fa-refusals-out-wrong", 908), "goiabada #908")
+        self.assertEqual(start.workspace_label("proj", "01-shout-flag", None), "01-shout-flag")
 
     def test_no_setup_command_skips_setup(self):
         repo = make_repo(self.tmp, setup="")
@@ -229,7 +226,7 @@ class FocusTest(StartTestCase):
         run = self.start("01", repo)
         self.assertEqual(self.fake.calls[-1][1:], ["pane", "run", "w2:p1", "placido spec"])
         self.assertEqual(runlog.last_event(run.path, "spec.launched")["pane"], "w2:p1")
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         self.assertEqual(
             start.next_steps(run),
             f"Herdr has switched to the issue's workspace, placido spec is starting in the worktree ({worktree}).\n",
@@ -243,7 +240,7 @@ class FocusTest(StartTestCase):
         self.assertNotIn("spec.launched", self.events(run.path))
         text = start.next_steps(run)
         self.assertIn("Herdr has switched to the issue's workspace", text)
-        self.assertIn(f"  cd {self.tmp / 'worktrees' / 'placido-01-shout-flag'}\n  placido spec\n", text)
+        self.assertIn(f"  cd {self.tmp / 'worktrees' / 'proj' / 'placido-01-shout-flag'}\n  placido spec\n", text)
 
     def test_a_failed_setup_starts_no_interview(self):
         repo = make_repo(self.tmp, setup="exit 3")
@@ -274,39 +271,6 @@ class FocusTest(StartTestCase):
             self.assertTrue(start.next_steps(run).endswith("placido run\n"))
 
 
-class RepoLabelTest(StartTestCase):
-    """The repository's workspace groups the issues in the sidebar; placido keeps it
-    named after the repository, whatever folder its pane is in."""
-
-    def repo_workspace(self, repo: Path, label: str) -> None:
-        self.fake.workspaces = [
-            {"workspace_id": "w7", "label": label,
-             "worktree": {"checkout_path": str(repo), "is_linked_worktree": False}},
-            {"workspace_id": "w9", "label": "placido-01-shout-flag",
-             "worktree": {"checkout_path": str(repo / "elsewhere"), "is_linked_worktree": True}},
-        ]
-
-    def test_an_issue_label_on_the_repository_workspace_is_replaced(self):
-        repo = make_repo(self.tmp)
-        self.repo_workspace(repo, "placido-440-admin-console")
-        run = self.start("01", repo)
-        self.assertIn(["herdr", "workspace", "rename", "w7", "proj"], self.fake.calls)
-        renamed = runlog.last_event(run.path, "workspace.renamed")
-        self.assertEqual((renamed["label"], renamed["was"]), ("proj", "placido-440-admin-console"))
-
-    def test_a_right_label_is_left_alone(self):
-        repo = make_repo(self.tmp)
-        self.repo_workspace(repo, "proj")
-        self.start("01", repo)
-        self.assertFalse(any(argv[1:3] == ["workspace", "rename"] for argv in self.fake.calls))
-
-    def test_no_repository_workspace_is_fine(self):
-        repo = make_repo(self.tmp)
-        run = self.start("01", repo)
-        self.assertNotIn("workspace.renamed", self.events(run.path))
-        self.assertIn("run.ready", self.events(run.path))
-
-
 class ReopenTest(StartTestCase):
     """An issue's workspace closed from Herdr's sidebar is reopened on its worktree, so
     the next step has somewhere to open its tab (#404)."""
@@ -319,9 +283,10 @@ class ReopenTest(StartTestCase):
         created = start.ensure_workspace(run.path, Herdr(self.fake))
         self.assertEqual((created["workspace"], created["pane"], created["was"]), ("w3", "w3:p1", "w2"))
         self.assertTrue(created["reopened"])
-        opened = next(argv for argv in self.fake.calls if argv[1:3] == ["worktree", "open"])
-        self.assertEqual(opened[opened.index("--cwd") + 1], str(repo))
+        opened = [argv for argv in self.fake.calls if argv[1:3] == ["workspace", "create"]][-1]
+        self.assertEqual(opened[opened.index("--cwd") + 1], str(self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"))
         self.assertEqual(opened[opened.index("--label") + 1], "01-shout-flag")
+        self.assertIn(["herdr", "tab", "rename", "w3:t1", "placido"], self.fake.calls)
         self.assertEqual(start.select_run(repo, self.runs), run.path)  # still the active run
 
     def test_an_open_workspace_is_left_alone(self):
@@ -344,7 +309,7 @@ class EnvTest(StartTestCase):
         (repo / ".gitignore").write_text("setup-ran\nvars.txt\n")
         sh(repo, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-qam", "ignore")
         run = self.start("01", repo)
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         self.assertEqual(
             (worktree / "vars.txt").read_text().splitlines(),
             [
@@ -388,7 +353,7 @@ class SetupRetryTest(StartTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.repo = make_repo(self.tmp, setup="test -f fixed")
-        self.worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        self.worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         with self.assertRaisesRegex(start.StartError, "run `placido start 01` again"):
             self.start("01", self.repo)
         (self.failed,) = (self.runs / "proj" / "01-shout-flag").iterdir()
@@ -402,9 +367,9 @@ class SetupRetryTest(StartTestCase):
 
     def test_retries_setup_in_the_same_worktree_brought_up_to_the_base(self):
         fixed = self.fix_on_main()
-        creates = sum(argv[1:3] == ["worktree", "create"] for argv in self.fake.calls)
+        creates = sum(argv[3:5] == ["worktree", "add"] for argv in self.fake.calls)
         run = self.start("01", self.repo)
-        self.assertEqual(sum(argv[1:3] == ["worktree", "create"] for argv in self.fake.calls), creates)
+        self.assertEqual(sum(argv[3:5] == ["worktree", "add"] for argv in self.fake.calls), creates)
         self.assertEqual(
             self.events(run.path),
             ["run.start", "worktree.created", "setup.start", "setup.end", "run.ready", "workspace.focused",
@@ -486,13 +451,16 @@ class RefusalTest(StartTestCase):
 
     def test_herdr_failure_ends_the_run(self):
         repo = make_repo(self.tmp)
-        self.fake.fail["worktree create"] = Result(
-            1, '{"error":{"code":"worktree_create_failed","message":"fatal: already exists"}}'
+        self.fake.fail["workspace create"] = Result(
+            1, '{"error":{"code":"server_unavailable","message":"no Herdr server"}}'
         )
-        with self.assertRaisesRegex(start.StartError, "fatal: already exists"):
+        with self.assertRaisesRegex(start.StartError, "no Herdr server"):
             self.start("01", repo)
         (run,) = (self.runs / "proj" / "01-shout-flag").iterdir()
         self.assertEqual(self.events(run), ["run.start", "worktree.failed", "run.end"])
+        # With no workspace there is no run: the checkout and its branch are taken away again.
+        self.assertFalse((self.tmp / "worktrees" / "proj" / "placido-01-shout-flag").exists())
+        self.assertEqual(sh(repo, "git", "branch", "--list", "placido/01-shout-flag"), "")
 
 
 class SelectRunTest(StartTestCase):
@@ -501,7 +469,7 @@ class SelectRunTest(StartTestCase):
     def test_one_run_is_found_from_anywhere(self):
         repo = make_repo(self.tmp)
         run = self.start("01", repo)
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         self.assertEqual(start.select_run(repo, self.runs), run.path)
         self.assertEqual(start.select_run(worktree, self.runs), run.path)
 
@@ -510,8 +478,8 @@ class SelectRunTest(StartTestCase):
         first = self.start("01", repo)
         second = self.start("02", repo)
         trees = self.tmp / "worktrees"
-        self.assertEqual(start.select_run(trees / "placido-01-shout-flag", self.runs), first.path)
-        self.assertEqual(start.select_run(trees / "placido-02-many-names", self.runs), second.path)
+        self.assertEqual(start.select_run(trees / "proj" / "placido-01-shout-flag", self.runs), first.path)
+        self.assertEqual(start.select_run(trees / "proj" / "placido-02-many-names", self.runs), second.path)
 
     def test_the_main_checkout_refuses_to_guess(self):
         repo = make_repo(self.tmp)
@@ -541,7 +509,7 @@ class SelectRunTest(StartTestCase):
         self.start("01", repo)
         second = self.start("02", repo)
         sh(repo, "git", "worktree", "remove", "--force",
-           str(self.tmp / "worktrees" / "placido-01-shout-flag"))
+           str(self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"))
         self.assertEqual(start.select_run(repo, self.runs), second.path)
 
     def test_a_newer_run_takes_over_the_same_worktree(self):
@@ -549,7 +517,7 @@ class SelectRunTest(StartTestCase):
         # only the newer run can still act there.
         repo = make_repo(self.tmp)
         old = self.start("01", repo)
-        worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
         sh(repo, "git", "worktree", "remove", "--force", str(worktree))
         sh(repo, "git", "branch", "-D", "placido/01-shout-flag")
         os.utime(old.path / "run.json", (1, 1))  # started long ago
@@ -668,14 +636,16 @@ class HerdrCallTest(unittest.TestCase):
         herdr = self.herdr(Result(0, 'warning: something\n{"result":{"ok":true}}'))
         self.assertEqual(herdr.call("x", "y"), {"ok": True})
 
-    def test_create_worktree_reads_the_ids(self):
-        out = json.dumps({"result": {
-            "worktree": {"path": "/w/p", "branch": "placido/x"},
-            "workspace": {"workspace_id": "w9"},
-            "root_pane": {"pane_id": "w9:p1"},
-        }})
-        tree = self.herdr(Result(0, out)).create_worktree(Path("/r"), "placido/x", "main", "x")
-        self.assertEqual(tree, Worktree(Path("/w/p"), "placido/x", "w9", "w9:p1"))
+    def test_a_workspace_that_will_not_close_is_told_apart_from_a_checkout_git_keeps(self):
+        answers = [Result(0, ""), Result(1, '{"error":{"code":"busy","message":"a pane is busy"}}')]
+        herdr = Herdr(lambda argv, timeout=None: answers.pop(0))
+        with self.assertRaises(HerdrError) as caught:
+            herdr.remove_worktree("w9", Path("/r"), Path("/w/p"))
+        self.assertEqual(caught.exception.code, "workspace_not_closed")
+        dirty = Herdr(lambda argv, timeout=None: Result(128, "fatal: '/w/p' contains modified or untracked files, use --force to delete it"))
+        with self.assertRaises(HerdrError) as caught:
+            dirty.remove_worktree("w9", Path("/r"), Path("/w/p"))
+        self.assertEqual(caught.exception.code, "dirty_worktree_requires_force")
 
 
 class HandOffTest(StartTestCase):
@@ -685,7 +655,7 @@ class HandOffTest(StartTestCase):
     def setUp(self) -> None:
         super().setUp()
         self.repo = make_repo(self.tmp, setup="touch setup-ran")
-        self.worktree = self.tmp / "worktrees" / "placido-01-shout-flag"
+        self.worktree = self.tmp / "worktrees" / "proj" / "placido-01-shout-flag"
 
     def typed(self) -> list[list[str]]:
         return [argv[3:] for argv in self.fake.calls if argv[1:3] == ["pane", "run"]]
@@ -769,3 +739,56 @@ class StartCommandTest(StartTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class FreshenTest(unittest.TestCase):
+    """The base is brought up to what origin has before a run branches from it."""
+
+    def setUp(self) -> None:
+        self.tmp = Path(self.enterContext(tempfile.TemporaryDirectory()))
+        self.repo = make_repo(self.tmp)
+        self.origin = self.tmp / "origin.git"
+        sh(self.tmp, "git", "clone", "-q", "--bare", str(self.repo), str(self.origin))
+        sh(self.repo, "git", "remote", "add", "origin", str(self.origin))
+        sh(self.repo, "git", "fetch", "-q", "origin")
+
+    def merge_elsewhere(self) -> str:
+        """A commit lands on origin's main that this checkout has not got; its hash."""
+
+        other = self.tmp / "other"
+        sh(self.tmp, "git", "clone", "-q", str(self.origin), str(other))
+        (other / "merged.txt").write_text("merged on GitHub\n")
+        sh(other, "git", "add", "-A")
+        sh(other, "git", "-c", "user.name=t", "-c", "user.email=t@t", "commit", "-q", "-m", "merged elsewhere")
+        sh(other, "git", "push", "-q", "origin", "HEAD:main")
+        return sh(other, "git", "rev-parse", "HEAD")
+
+    def test_a_base_that_is_current_is_left_alone(self):
+        self.assertIsNone(start.freshen(self.repo, "main"))
+
+    def test_without_a_remote_there_is_nothing_to_do(self):
+        sh(self.repo, "git", "remote", "remove", "origin")
+        self.assertIsNone(start.freshen(self.repo, "main"))
+
+    def test_a_base_behind_origin_is_fast_forwarded(self):
+        merged = self.merge_elsewhere()
+        event = start.freshen(self.repo, "main")
+        self.assertEqual((event["event"], event["after"]), ("base.pulled", merged[:12]))
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "main"), merged)
+        self.assertTrue((self.repo / "merged.txt").is_file())
+
+    def test_the_base_moves_also_when_the_checkout_is_on_another_branch(self):
+        merged = self.merge_elsewhere()
+        sh(self.repo, "git", "switch", "-q", "-c", "elsewhere")
+        self.assertEqual(start.freshen(self.repo, "main")["event"], "base.pulled")
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "main"), merged)
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "--abbrev-ref", "HEAD"), "elsewhere")
+
+    def test_uncommitted_changes_keep_the_base_where_it_is_and_it_is_said(self):
+        self.merge_elsewhere()
+        before = sh(self.repo, "git", "rev-parse", "main")
+        (self.repo / "issues" / "01-shout-flag.md").write_text("# Shout, edited\n")
+        event = start.freshen(self.repo, "main")
+        self.assertEqual((event["event"], event["behind"]), ("base.pull_skipped", "1"))
+        self.assertIn("uncommitted changes", event["reason"])
+        self.assertEqual(sh(self.repo, "git", "rev-parse", "main"), before)

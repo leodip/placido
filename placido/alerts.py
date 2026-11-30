@@ -26,7 +26,7 @@ import urllib.request
 from pathlib import Path
 from typing import Any, Callable
 
-from placido import config, quota, runlog, status
+from placido import config, quota, runlog, status, tell
 from placido.herdr import Herdr, HerdrError
 
 RESEND_URL = "https://api.resend.com/emails"
@@ -57,6 +57,7 @@ def notify(run: runlog.Run, herdr: Herdr, title: str, body: str, mail: bool = Fa
         herdr.notify(f"placido · {run.path.parent.name}: {title}", body, "request")
     except HerdrError as error:
         run.event("herdr.warning", error=str(error))
+    tell.told(run.path, {"event": "notify", "title": title, "body": body, "error": mail})
     if mail:
         email(run, title, body)
 

@@ -186,6 +186,7 @@ def start(
                 f"branch {branch} already exists: `placido run` resumes an issue in progress,"
                 f" and `placido close {arg}` ends one"
             )
+    freshened = freshen(root, settings.base) if retry is None else None
     try:
         base_commit = git(root, "rev-parse", "--verify", f"{settings.base}^{{commit}}")
     except StartError:
@@ -212,8 +213,10 @@ def start(
     (run.path / "issue.md").write_text(found.text, encoding="utf-8")
     if retry is None:
         run.event("run.start", project=root.name, issue=issue, source=found.source, base=settings.base)
+        if freshened:
+            run.event(freshened.pop("event"), **freshened)
         try:
-            worktree = herdr.create_worktree(root, branch, settings.base, issue)
+            worktree = herdr.create_worktree(root, branch, settings.base, workspace_label(root.name, issue, found.number))
         except HerdrError as error:
             run.event("worktree.failed", error=str(error))
             run.event("run.end", outcome="failed", reason="worktree")
@@ -228,7 +231,6 @@ def start(
     else:
         worktree = _reuse(run, retry, root, issue, found.source, settings.base)
 
-    _name_repo_workspace(herdr, run, root)
     created = runlog.last_event(run.path, "worktree.created") or {}
     if hand_off and hand_over(run, herdr, created, f"placido start {shlex.quote(arg)} && {SPEC}"):
         return run
@@ -309,8 +311,8 @@ def hand_over(run: runlog.Run, herdr: Herdr, created: dict, command: str) -> str
     """Go on with the run in its own workspace, switching the user there: "going" when a
     placido process already works on it, "handed" once the command is typed into the
     workspace's pane, whose shell is in the worktree. The terminal it was typed in is
-    free at once, and Herdr's sidebar shows each run once, under its repository (the
-    user's ask, 2026-10-17). None when Herdr cannot, so the command goes on where it
+    free at once, and Herdr's sidebar shows each run once, as a workspace of its own
+    (the user's asks, 2026-10-17 and 2026-11-30). None when Herdr cannot, so the command goes on where it
     was typed."""
 
     if driver.holder(run.path) is not None:
@@ -364,7 +366,10 @@ def ensure_workspace(run_dir: Path, herdr: Herdr) -> dict:
     if not workspace or not path.is_dir() or herdr.workspace_exists(workspace):
         return created
     record = runlog.read_record(run_dir)
-    reopened = herdr.open_worktree(Path(record.get("repo") or path), path, run_dir.parent.name)
+    repo = Path(record.get("repo") or path)
+    label = (f"{repo.name} PR #{record['pr_number']}" if record.get("pr_number") else
+             workspace_label(repo.name, run_dir.parent.name, record.get("issue_number")))
+    reopened = herdr.open_worktree(repo, path, label)
     run = runlog.Run(run_dir)
     run.event(
         "worktree.created", path=str(reopened.path), branch=reopened.branch or created.get("branch"),
@@ -373,19 +378,12 @@ def ensure_workspace(run_dir: Path, herdr: Herdr) -> dict:
     return runlog.last_event(run_dir, "worktree.created") or created
 
 
-def _name_repo_workspace(herdr: Herdr, run: runlog.Run, root: Path) -> None:
-    """Give the repository's workspace, which groups the issues in Herdr's sidebar, the
-    repository's name. Otherwise Herdr labels it after its pane's folder, and once that
-    pane is in an issue's worktree the group reads as that issue, with the others
-    seemingly inside it (2026-10-02). A renamed label stays put."""
+def workspace_label(project: str, issue: str, number: int | None) -> str:
+    """What Herdr's sidebar calls an issue's workspace: the project and the issue's
+    number, as in `goiabada #908`, short enough to read at a glance; the issue's own
+    name when it has no number (the user's ask, 2026-11-30)."""
 
-    try:
-        found = herdr.repo_workspace(root)
-        if found and found[1] != root.name:
-            herdr.rename_workspace(found[0], root.name)
-            run.event("workspace.renamed", workspace=found[0], label=root.name, was=found[1])
-    except HerdrError as error:
-        run.event("herdr.warning", error=str(error))
+    return f"{project} #{number}" if number else issue
 
 
 def next_steps(run: runlog.Run) -> str:
@@ -453,6 +451,38 @@ def _issue_runs(root: Path, runs_root: Path, issue: str) -> list[Path]:
         if run.parent.parent.name == root.name and run.parent.name == issue
         and runlog.read_record(run).get("repo") in (None, str(root))
     ]
+
+
+def freshen(root: Path, base: str) -> dict[str, str] | None:
+    """Bring the base branch up to what origin has, before a run branches from it: the
+    event to log, or None without a remote. Decided 2026-11-29: `placido close` pulls
+    the base after each merge, but a merge that no close followed leaves it behind, and
+    #958 was built on a base two merges old, conflicted with the real one, and got no CI.
+    A fast-forward only, and never under uncommitted changes: a base that cannot be
+    brought up to date is said, with how far behind it is, and the run starts from it."""
+
+    def run(*args: str) -> subprocess.CompletedProcess:
+        return subprocess.run(["git", "-C", str(root), *args], capture_output=True, text=True)
+
+    if not run("remote", "get-url", "origin").stdout.strip():
+        return None
+    fetched = run("fetch", "-q", "origin", base)
+    if fetched.returncode != 0:
+        return {"event": "base.pull_skipped", "reason": (fetched.stderr or fetched.stdout).strip()[-300:]}
+    behind = run("rev-list", "--count", f"{base}..origin/{base}").stdout.strip()
+    if behind in ("", "0"):
+        return None
+    before = run("rev-parse", base).stdout.strip()
+    if run("rev-parse", "--abbrev-ref", "HEAD").stdout.strip() != base:
+        done = run("fetch", "-q", "origin", f"{base}:{base}")  # moves the branch, which no checkout holds
+    elif run("status", "--porcelain", "--untracked-files=no").stdout.strip():
+        return {"event": "base.pull_skipped", "behind": behind,
+                "reason": f"the checkout has uncommitted changes; {base} is {behind} commits behind origin"}
+    else:
+        done = run("merge", "--ff-only", "-q", f"origin/{base}")
+    if done.returncode != 0:
+        return {"event": "base.pull_skipped", "behind": behind, "reason": (done.stderr or done.stdout).strip()[-300:]}
+    return {"event": "base.pulled", "base": base, "before": before[:12], "after": run("rev-parse", base).stdout.strip()[:12]}
 
 
 def _reuse(run: runlog.Run, previous: Path, root: Path, issue: str, source: str, base: str) -> Worktree:

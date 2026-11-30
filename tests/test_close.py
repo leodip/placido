@@ -12,7 +12,7 @@ class CloseTest(StartTestCase):
         super().setUp()
         self.repo = make_repo(self.tmp, setup="true")
         self.run = self.start("02", self.repo)
-        self.worktree = self.tmp / "worktrees" / "placido-02-many-names"
+        self.worktree = self.tmp / "worktrees" / "proj" / "placido-02-many-names"
 
     def settings(self, teardown: str = "") -> config.Config:
         cfg = self.tmp / "close.toml"
@@ -79,11 +79,25 @@ class CloseTest(StartTestCase):
         with self.assertRaisesRegex(close.CloseError, "already working on this run"):
             self.close()
 
-    def test_falls_back_to_git_when_herdr_lost_the_workspace(self):
-        self.fake.fail["worktree remove"] = Result(1, '{"error":{"code":"workspace_not_found","message":"no w2"}}')
+    def test_a_workspace_herdr_lost_is_fine(self):
+        self.fake.fail["workspace close"] = Result(1, '{"error":{"code":"workspace_not_found","message":"no w2"}}')
+        self.close()
+        self.assertFalse(self.worktree.exists())
+        self.assertNotIn("herdr.warning", self.events(self.run.path))
+
+    def test_a_workspace_that_will_not_close_is_logged_and_the_close_goes_on(self):
+        self.fake.fail["workspace close"] = Result(1, '{"error":{"code":"busy","message":"a pane is busy"}}')
         self.close()
         self.assertFalse(self.worktree.exists())
         self.assertIsNone(runlog.last_event(self.run.path, "worktree.removed")["workspace"])
+        self.assertIn("herdr.warning", self.events(self.run.path))
+        self.assertIn("run.closed", self.events(self.run.path))
+
+    def test_the_checkout_goes_and_its_workspace_is_closed(self):
+        self.close()
+        self.assertFalse(self.worktree.exists())
+        self.assertIn(["herdr", "workspace", "close", "w2"], self.fake.calls)
+        self.assertFalse(any(argv[:2] == ["herdr", "worktree"] for argv in self.fake.calls))
 
     def test_a_worktree_already_gone_still_closes(self):
         sh(self.repo, "git", "worktree", "remove", str(self.worktree))
@@ -100,7 +114,7 @@ class TidyTest(StartTestCase):
         super().setUp()
         self.repo = make_repo(self.tmp, setup="true")
         self.run = self.start("02", self.repo)
-        self.worktree = self.tmp / "worktrees" / "placido-02-many-names"
+        self.worktree = self.tmp / "worktrees" / "proj" / "placido-02-many-names"
         self.gh_calls: list[list[str]] = []
         self.pr_state = "OPEN"
 

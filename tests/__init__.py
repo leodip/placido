@@ -20,6 +20,7 @@ def _refuse_email(key, payload):
 
 
 herdr.REAL_RUNNER[0] = _refuse
+herdr.WORKTREES[0] = herdr.Path(os.path.dirname(__file__)) / "no-worktrees"  # never the user's own; a fake Herdr sets its own
 alerts.SENDER[0] = _refuse_email
 codexd.PROC[0] = codexd.Path(os.path.dirname(__file__)) / "no-proc"  # no processes at all
 codexd.RUNNER[0] = lambda argv, cwd: Result(0, "")  # `codex app-server daemon` does nothing

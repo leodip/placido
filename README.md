@@ -26,11 +26,12 @@ is posted, pushed, or merged until you pick it (see
 ## How a run goes
 
 1. **Start.** `placido start <issue>` creates the branch `placido/<issue>` in a git
-   worktree and opens it as a Herdr workspace. Herdr switches to that workspace, where
-   placido types `placido start <issue> && placido spec` into its pane, in the
-   worktree: your project's setup command runs there (for example, a Docker stack of
-   its own for this issue), then the interview. The terminal you typed it in is free
-   at once, and Herdr's sidebar shows each issue once, under your repository.
+   worktree and opens it as a Herdr workspace of its own, named after the project and
+   the issue's number, as in `goiabada #908`. Herdr switches to that workspace, where
+   placido types `placido start <issue> && placido spec` into its first tab, `placido`,
+   in the worktree: your project's setup command runs there (for example, a Docker
+   stack of its own for this issue), then the interview. Each step's agent then gets a
+   tab of its own, after that one. The terminal you typed it in is free at once.
    `--here` keeps it all in your terminal, as does starting outside Herdr.
 2. **Interview.** `placido spec` opens an agent that reads the issue and the code,
    then asks you one question at a time until no decision is left open. It also looks
@@ -60,20 +61,20 @@ is posted, pushed, or merged until you pick it (see
    reviewer, resumed with its context, verifies the fixes, for up to three rounds.
    Work that belongs to the issue is folded in; out-of-scope work becomes a follow-up,
    without stopping to ask.
-6. **Pull request.** Placido runs your project's last gates, if it has any, on the
-   reviewed change, then pushes the branch once, opens the pull request ready for
+6. **Pull request.** Placido pushes the branch, opens the pull request ready for
    review (`Closes #N`, then a summary of everything the run did and decided), and
    waits for CI. A red run's failed logs go to a fixer agent, up to twice; a flaky
    test whose cause it can show is fixed too. When no fix can be pushed, the failed
-   jobs run once more, as a flake or an outage may pass then, and a failing last gate
-   likewise runs once more before placido gives up on it. The body
+   jobs run once more, as a flake or an outage may pass then. A pull request that
+   conflicts with its base, because another was merged first, takes the base in: a
+   clean merge is committed as it is, and one with conflicts goes to the fixer. The body
    says what the change does, its decisions, and what the review found. Release
    notes, when upgrading asks something of the people who run the project, go in a
    comment of their own, as the agreement wrote them. The
    follow-ups, those the interview drafted and those the review left out (drafted by an
    agent with evidence and a duplicate search), go into one comment
-   on the pull request, each with the `gh issue create` command that files it;
-   placido files none. Other open issues the change affects get a short note.
+   on the pull request, each with the `gh issue create` command that files it.
+   Other open issues the change affects get a short note.
 7. **Review comments.** When the project names reviewers for placido to answer, such
    as a review bot, placido reads what they left once CI concludes, green or red: each thread one of
    them started that nobody has answered, and the text of their reviews, which may hold
@@ -89,7 +90,26 @@ is posted, pushed, or merged until you pick it (see
    may still be at work when CI concludes; with `wait` set, placido reads once more
    before it ends, once the pull request is that old (see
    [Review comments](#review-comments)).
-8. **Close.** After you merge, `placido close` runs your project's teardown,
+8. **Follow-ups.** Once the comments are answered, every follow-up is known, and the
+   run settles each one instead of leaving it for you. The reviewer judges it: fixed
+   here, when it is small, near what the change touched, and needs no decision,
+   migration or new public contract; filed as an issue otherwise; or skipped, when it
+   is done already or an issue covers it. When somebody answers in your place (see
+   `[questions]`), they confirm the verdicts. The fixer builds the ones to fix here,
+   the reviewer verifies them, and placido pushes, files the rest, and marks what
+   became of each on the follow-ups comment and in the description. CI and the
+   reviewers then run on the new commits, as before (see [Follow-ups](#follow-ups)).
+9. **Last gates.** Your project's last gates, if it has any, run now, last of all, on
+   the code the pull request ends with: after CI, the review comments and the
+   follow-ups, so nothing is committed that they did not see. A failing gate goes to
+   the fixer and runs once more before placido gives up on it; a fix is pushed, CI
+   and the reviewers run on it, and the gates run again only on code they have not
+   seen.
+10. **Merge.** The merge is yours, on GitHub. `placido merge` does it for you when you
+   hand it over: it squash-merges a pull request the run has finished (ended and
+   passed, CI green, no conflict, every comment answered, every follow-up settled,
+   nothing left for you), and otherwise says what is in the way.
+11. **Close.** After the merge, `placido close` runs your project's teardown,
    removes the worktree and its workspace, brings your base branch up to date, and
    deletes the issue's branch once its pull request is merged. An unmerged branch
    stays.
@@ -182,8 +202,15 @@ about = "The linters CI runs."
 [gates]
 slice = ["unit"]                     # after each slice, before its commit
 final = ["lint", "integration"]      # once every slice is in, before the review
-last  = []                           # once the review is done, before the push
+last  = []                           # last of all, on the code the pull request ends with
+fix   = ["unit"]                     # before a fix is committed; the slice gates when left out
 ```
+
+A project in a hurry can keep its slices to the quick checks, `slice = ["build",
+"lint"]`, and run every test once in `final`: a slice's implementer still runs the
+tests it wrote, and a test another slice broke shows before the review, where a fixer
+gets it. Name the tests in `fix` then, so that a fix made after the review (for a
+finding, a review comment, a follow-up) is still tested before placido commits it.
 
 A gate can also give a command the arguments its `about` asks for, after its name:
 `"data mysql"` runs data's `run` with `mysql` appended, each argument quoted as one
@@ -197,10 +224,14 @@ gate, placido looks for a pass on the same files and reuses it. So a slice's gat
 once when the implementer ran them on its finished work, and a final gate that the last
 slice's gates already passed on the same files does not run again.
 
-The last gates are for a check too slow or costly to run more than once. A failing
+The last gates are for a check too slow or costly to run more than once, such as a
+browser suite against a deployment. They run at the very end, once CI is green, the
+review comments are answered and the follow-ups are settled, so they see every
+commit of the pull request; their outcome is kept with the code it was for, and they
+run again only when that code changed. A failing
 gate goes to a fixer, as with the final gates, and placido runs the gates again on
-its fix before committing it, and not after; when the fix cannot pass, the pull
-request opens anyway, with the failure at the top of its description. A fixer that
+its fix before committing it, and not after; when the fix cannot pass, the run ends
+with the failure at the top of the pull request's description. A fixer that
 finds the cause outside the change, such as a test the base branch fails the same way,
 changes nothing and says why, and the description gives that reason with the failure.
 When it can see the fix all the same, such as the same fragile assertion in other
@@ -308,6 +339,21 @@ host_paths = [".placido", ".claude", ".codex", ".agents", ".gemini", ".mcp.json"
 parallel   = true      # reviewers at once, each in a worktree and stack of its own
 fix_rounds = 3         # fixes, each reviewed in full in a round of its own, before the menu asks again
 ```
+
+### Follow-ups
+
+```toml
+[followups]
+settle = true          # fix or file each follow-up before the run ends; false leaves them drafted for you
+passes = 2             # passes that may fix on the branch; a later one only files or skips
+repos  = []            # other repositories (owner/name) placido may file an issue in
+```
+
+What is small enough to fix on the pull request is the same for every project, and is
+in the review skill. What only your project knows, such as an area that always gets an
+issue of its own, goes in `.placido/notes/followups.md`. A follow-up that belongs to
+another repository is filed there only when `repos` names it, and is left for you
+otherwise. An item left for you is not marked settled, and holds `placido merge`.
 
 ### Review comments
 

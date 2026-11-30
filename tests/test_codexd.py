@@ -128,7 +128,7 @@ class CloseTest(StartTestCase, Case):
         self.use_fake_proc(self.tmp)
         self.repo = make_repo(self.tmp, setup="true")
         self.run = self.start("02", self.repo)
-        self.worktree = self.tmp / "worktrees" / "placido-02-many-names"
+        self.worktree = self.tmp / "worktrees" / "proj" / "placido-02-many-names"
 
     def close(self) -> None:
         cfg = self.tmp / "close.toml"

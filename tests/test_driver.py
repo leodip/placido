@@ -382,6 +382,67 @@ class DeliverMailTest(DriverTestCase):
         self.assertEqual(self.delivered("passed", "red"), ["CI is red"])
         self.assertEqual(self.delivered("passed", "pending"), [])
 
+    def test_the_last_gates_run_after_the_delivery_and_their_fix_is_delivered_too(self):
+        from placido import cli
+
+        self.run.event("pr.opened", url="https://github.com/o/r/pull/9", number=9)
+        order: list[str] = []
+        fixes = [True]  # the last gates need one fix, which they commit
+
+        def last_gates(ctx, fixer):
+            order.append("last gates")
+            if fixes and fixes.pop():
+                (self.repo / "fix.txt").write_text("x\n")
+                sh(self.repo, "git", "add", "-A")
+                sh(self.repo, "git", "commit", "-qm", "fix the last gates")
+            return "passed"
+
+        with mock.patch.object(cli.checks, "last_gates", last_gates), mock.patch.object(cli.followups, "draft"), \
+                mock.patch.object(cli.github, "deliver", lambda ctx, fixer: order.append("deliver") or "green"), \
+                mock.patch.object(cli.github, "refresh_body", lambda ctx: order.append("description")), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(cli._deliver(self.ctx, "passed"), 0)
+        self.assertEqual(order, ["deliver", "last gates", "deliver", "last gates", "description"])
+        self.assertEqual(len(self.events("run.end")), 1)
+
+    def test_red_ci_stops_before_the_last_gates(self):
+        from placido import cli
+
+        self.run.event("pr.opened", url="https://github.com/o/r/pull/9", number=9)
+        with mock.patch.object(cli.checks, "last_gates", side_effect=AssertionError("the last gates ran")), \
+                mock.patch.object(cli.followups, "draft"), mock.patch.object(cli.github, "deliver", return_value="red"), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(cli._deliver(self.ctx, "passed"), 1)
+        self.assertEqual(self.events("run.end"), [])
+
+    def run_again(self, unfinished: str) -> list[str]:
+        """What `placido run` delivers on a run that has ended."""
+
+        from types import SimpleNamespace
+
+        from placido import cli
+
+        self.run.event("review.done", outcome="passed")
+        self.run.event("run.end", outcome="passed", ci="green")
+        delivered: list[str] = []
+        with mock.patch.object(cli, "_slice_context", return_value=(self.ctx, SLICES[:1])), \
+                mock.patch.object(cli.driver, "drive", return_value="done"), \
+                mock.patch.object(cli.checks, "final_gates", return_value="passed"), \
+                mock.patch.object(cli.github, "unfinished", return_value=unfinished), \
+                mock.patch.object(cli, "_summarize"), \
+                mock.patch.object(cli, "_deliver", lambda ctx, outcome: delivered.append(outcome) or 0), \
+                mock.patch("sys.stdout"):
+            self.assertEqual(cli.cmd_run(SimpleNamespace()), 0)
+        return delivered
+
+    def test_a_run_that_ended_well_is_not_delivered_again(self):
+        self.assertEqual(self.run_again(""), [])
+        self.assertEqual(self.events("run.reopened"), [])
+
+    def test_an_ended_run_whose_pull_request_conflicts_is_delivered_again(self):
+        self.assertEqual(self.run_again("pull request #9 conflicts with main"), ["passed"])
+        self.assertEqual(self.events("run.reopened")[0]["reason"], "pull request #9 conflicts with main")
+
     def test_findings_the_review_escalates_are_not_emailed(self):
         from types import SimpleNamespace
 

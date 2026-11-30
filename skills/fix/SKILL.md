@@ -96,6 +96,38 @@ these differences:
   blocking finding you can neither fix nor dispute is escalated, and the maintainer
   is told.
 
+## Follow-ups to build
+
+When your prompt says the findings are follow-ups, each is a piece of work the change
+left out, which the reviewer judged small and near enough to build on this branch. The
+rules above hold, with these differences:
+
+- **The draft is your task.** Your prompt names the file that lists the follow-ups,
+  each with its draft: the body says what is wrong and where, and its last paragraph,
+  "Done when", is what you must meet, clause by clause. Read it again when you are
+  done.
+- **The draft is a claim.** It was written at an earlier commit: check each file, line
+  and behaviour it names against the code as it is now, and build against what you
+  find.
+- **Tests first, as for a slice.** See each new test fail, then pass. A change to
+  documentation or a comment alone needs none. When you add a test that holds one
+  thing to another (docs to code, a list to a registry), break what it guards once,
+  see it fail, and restore it.
+- **Stay inside the draft.** Build what it names, with its tests and its docs. More
+  work you notice goes under `## Follow-ups` in your result.
+- **The agreement still holds.** A follow-up follows the agreement and the decisions,
+  and never undoes one.
+- **Your note is read on the pull request,** under the follow-up, after "Fixed in this
+  PR at <commit>.": one or two plain sentences on what changed and the test that
+  covers it.
+- **When it turns out bigger than judged** (more than about an afternoon's work, a
+  migration, a new public contract, a decision only the maintainer can make), defer
+  it and say which: placido files it as it was drafted. When it no longer applies,
+  dispute it and say why.
+- **Do not ask the user.** The run is past asking: write no `Blocked:` result.
+- **The commit message,** the first line of your result, says which follow-ups it
+  settles.
+
 ## Write
 
 `resolutions.json` where your prompt says:
