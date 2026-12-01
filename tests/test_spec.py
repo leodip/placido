@@ -39,6 +39,7 @@ Nothing else.
 """
 
 SLICES = {
+    "title": "Greet several names, and refuse an empty one",
     "slices": [
         {"id": 1, "title": "Accept several names", "delivers": "one line per name", "blocked_by": [], "gates": []},
         {"id": 2, "title": "Reject empty names", "delivers": "exit 2", "blocked_by": [1], "gates": ["data"]},
@@ -139,6 +140,17 @@ class CheckTest(SpecTestCase):
     def test_bad_json_and_empty_list(self):
         self.assertIn("not valid JSON", self.problems(slices="{nope")[0])
         self.assertIn('non-empty "slices" list', self.problems(slices={"slices": []})[0])
+
+    def test_the_change_needs_a_title_of_its_own_in_one_short_line(self):
+        self.assertEqual(self.problems(), [])
+        self.assertEqual(spec.change_title(self.folder), "Greet several names, and refuse an empty one")
+        missing = self.problems(slices={"slices": SLICES["slices"]})
+        self.assertEqual(len(missing), 1)
+        self.assertIn('slices.json needs a "title" beside "slices"', missing[0])
+        self.assertIn("not the problem the issue describes", missing[0])
+        self.assertEqual(spec.change_title(self.folder), "")  # as an agreement sealed before had none
+        long = self.problems(slices={**SLICES, "title": "x" * 81})
+        self.assertIn("at most 80 characters; it has 81", long[0])
 
     def test_ids_must_count_up(self):
         problems = self.problems(slices=self.slices_with(2, id=5))

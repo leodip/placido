@@ -228,12 +228,20 @@ Then write `slices.json`, the same slices for placido to read:
 
 ```json
 {
+  "title": "…",
   "slices": [
     {"id": 1, "title": "…", "delivers": "…", "blocked_by": [], "gates": []},
     {"id": 2, "title": "…", "delivers": "…", "blocked_by": [1], "gates": ["data"]}
   ]
 }
 ```
+
+The `title` beside `slices` names the whole change in one line of at most 80
+characters. It becomes the pull request's title and the subject of its commit on the
+base branch, so it says what the code does once the change is in ("Refuse a redirect
+URI with a port and no host"), not the problem the issue describes. An issue's title
+usually states the bug, and a history line that repeats it says the opposite of what
+the commit did.
 
 `id`s count up from 1; `blocked_by` names earlier ids; `gates` lists extra gates
 beyond the project's slice gates, each a command's name with the arguments its

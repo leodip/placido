@@ -161,6 +161,7 @@ def check(folder: Path, settings: config.Config) -> list[str]:
     slices, error = _slices(folder / "slices.json")
     if error:
         return problems + [error]
+    problems += _check_title(folder / "slices.json")
     plain = _plain(text)
     for n, entry in enumerate(slices, 1):
         problems += _check_slice(n, entry, settings)
@@ -187,6 +188,35 @@ def _slices(path: Path) -> tuple[list[Any], str]:
     if not isinstance(slices, list) or not slices:
         return [], 'slices.json needs a non-empty "slices" list.'
     return slices, ""
+
+
+TITLE_LENGTH = 80  # the change's title becomes a commit subject on the base branch
+
+
+def change_title(folder: Path) -> str:
+    """The change's own title, from slices.json: what the code does once it is in. The
+    pull request and its squashed commit carry it. An issue's title states the problem,
+    and goiabada's history came to read "Removing an administrative permission leaves
+    access tokens already issued working", the opposite of what that commit does
+    (#966, 2026-12-01). Empty when the agreement has none, as those sealed before."""
+
+    try:
+        title = json.loads((folder / "slices.json").read_text(encoding="utf-8")).get("title")
+    except (OSError, ValueError, AttributeError):
+        return ""
+    return " ".join(title.split()) if isinstance(title, str) else ""
+
+
+def _check_title(path: Path) -> list[str]:
+    title = json.loads(path.read_text(encoding="utf-8")).get("title")
+    wanted = ("the whole change in one line, as the subject of the commit it becomes: what the code does once"
+              ' the change is in ("Refuse ...", "Revoke ..."), not the problem the issue describes')
+    if not isinstance(title, str) or not title.strip():
+        return [f'slices.json needs a "title" beside "slices": {wanted}.']
+    if "\n" in title.strip() or len(title.strip()) > TITLE_LENGTH:
+        return [f'slices.json\'s "title" must be one line of at most {TITLE_LENGTH} characters; it has'
+                f" {len(title.strip())}. It is {wanted}."]
+    return []
 
 
 def _check_slice(n: int, entry: Any, settings: config.Config) -> list[str]:

@@ -174,11 +174,12 @@ def message(result: Path) -> str:
 
 def run_gates(
     names: list[str], settings: config.Config, worktree: Path, step_dir: Path,
-    env: dict[str, str], run: runlog.Run,
+    env: dict[str, str], run: runlog.Run, stop: bool = False,
 ) -> list[str]:
     """Run each gate in the worktree, its output in gates/<gate>.log; problems for failures.
     A gate that already passed on these exact files, run by an agent through `placido
-    gate` or by placido, is not run again (placido/gate.py)."""
+    gate` or by placido, is not run again (placido/gate.py). With stop, the first
+    failure ends it, and the gates after it are not run."""
 
     folder = step_dir / "gates"
     folder.mkdir(exist_ok=True)
@@ -202,6 +203,8 @@ def run_gates(
         run.event("gate.end", gate=name, exit=code, seconds=round(seconds, 1), log=str(log))
         if code != 0:
             problems.append(f"gate {name} (`{command}`) failed with exit {code}; its output is in {log}.")
+            if stop:
+                break
     return problems
 
 

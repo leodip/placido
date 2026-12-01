@@ -96,7 +96,10 @@ def _gates(ctx: "driver.Context", fixer: "config.AgentSpec", kind: str, names: l
     run.event(f"{kind}_gates.start", gates=names, turn=turn)
     # Each gate's passing log, attempt by attempt, for the tests it names flaky (flaky()).
     mark = _seen(run)
-    problems = implement.run_gates(names, ctx.settings, ctx.worktree, folder, ctx.env, run)
+    # The first failure ends the pass: the fix's check runs every gate on the fixed code
+    # anyway, so the ones after a failure would run twice. In three of five goiabada runs
+    # `unit` failed within a minute and the other tiers ran on for seven (2026-12-01).
+    problems = implement.run_gates(names, ctx.settings, ctx.worktree, folder, ctx.env, run, stop=True)
     passing = _passing(run, mark, names)
     if not problems:
         run.event(f"{kind}_gates.passed", attempt=1, tree=tree(ctx.worktree), **flaky(passing, names))
@@ -111,16 +114,16 @@ def _gates(ctx: "driver.Context", fixer: "config.AgentSpec", kind: str, names: l
         run.event(f"{kind}_gates.passed", attempt=2, by="fix", tree=tree(ctx.worktree),
                   **flaky(_passing(run, mark, names), names))
         return "passed"
-    failed = [n for n in names if any(p.startswith(f"gate {n} (`") for p in problems)]
-    # Nothing fixed: the failed gates run once more before placido gives up, as a flaky
-    # test may pass then; #869's e2e was left failing on one try (2026-11-20). The others
-    # keep their first run's logs: a fix that was not taken ran them on another tree.
+    # Nothing fixed: the failed gate runs once more before placido gives up, as a flaky
+    # test may pass then; #869's e2e was left failing on one try (2026-11-20). The gates
+    # after it have not run yet, and run now. Those before it are not run again: they
+    # passed on this tree, and a fix that was not taken ran them on another.
     again = run.path / f"{kind}-gates" / f"{mark_}2"
     again.mkdir(parents=True, exist_ok=True)
     status.show(run.path, status.text(status.WORKING, f"{kind} gates, once more"))
     mark = _seen(run)
-    problems = implement.run_gates(failed or names, ctx.settings, ctx.worktree, again, ctx.env, run)
-    passing.update(_passing(run, mark, failed or names))
+    problems = implement.run_gates(names, ctx.settings, ctx.worktree, again, ctx.env, run, stop=True)
+    passing.update(_passing(run, mark, names))
     if not problems:
         run.event(f"{kind}_gates.passed", attempt=2, by="rerun", tree=tree(ctx.worktree), **flaky(passing, names))
         return "passed"

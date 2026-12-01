@@ -176,7 +176,14 @@ class DeliverTest(DeliverCase):
         self.assertEqual([argv[3] for argv in self.gh.calls[:3]], ["fetch", "rev-list", "push"])  # it asks first
         self.assertEqual(self.gh.calls[2][:5], ["git", "-C", str(self.repo), "push", "--set-upstream"])
         create = next(argv for argv in self.gh.calls if argv[1:3] == ["pr", "create"])
-        self.assertEqual(create[create.index("--title") + 1], "Rate limiter counts half moves")
+        self.assertEqual(create[create.index("--title") + 1], "Rate limiter counts half moves")  # the issue's
+
+    def test_the_pull_request_carries_the_changes_own_title_when_the_agreement_names_one(self):
+        (self.run.path.parent / "slices.json").write_text(json.dumps({"title": "Count a half move once", "slices": []}))
+        self.gh.checks = [[check("build", "pass")]]
+        self.assertEqual(self.deliver(), "green")
+        create = next(argv for argv in self.gh.calls if argv[1:3] == ["pr", "create"])
+        self.assertEqual(create[create.index("--title") + 1], "Count a half move once")
         self.assertEqual(create[create.index("--base") + 1], "main")
         body = self.gh.bodies["pr create"]
         self.assertTrue(body.startswith("Closes #439\nCloses #440\n\n"), body[:80])

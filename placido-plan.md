@@ -2791,3 +2791,18 @@ ran:
     request opens on the base as it is, not as it was when the run started.
   - So pull requests merge one at a time. After each merge the next is behind, and
     costs one more CI run and one more round of the last gates before it merges.
+- After the retro on goiabada's five runs of 2026-11-30 (944, 948, 712, 719, 914):
+  - The final and last gates stop at the first one that fails. `unit` failed within a
+    minute in three runs, and the other tiers ran on for seven more before the fixer
+    started. The fix's check runs every gate on the fixed code, so nothing is checked
+    less. When nothing is fixed, the failed gate and those after it run before
+    placido calls the stage passed.
+  - The spec gives the change a title of its own, `"title"` in `slices.json`, and the
+    pull request and its squashed commit carry it. They carried the issue's title,
+    which states the bug: goiabada's history reads "Removing an administrative
+    permission leaves access tokens already issued working" for the commit that
+    stops it. An agreement sealed before has none, and keeps the issue's title.
+  - Not taken: naming the files other live runs added, so that two runs do not take
+    the same migration number. A number chosen around an unmerged branch can land
+    below one already merged, and nothing notices; the same number taken twice is
+    now found when the second pull request takes the base in before its merge.

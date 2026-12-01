@@ -2,6 +2,7 @@ import subprocess
 import tempfile
 import unittest
 from pathlib import Path
+from unittest import mock
 
 from placido import checks, config, driver, implement, prbody, runlog, summary
 from placido.step import StepResult
@@ -94,6 +95,39 @@ class FinalGatesTest(unittest.TestCase):
         self.assertEqual(len(self.fixer.prompts), 1)  # its fix fails the gate again, so nothing is committed
         self.assertEqual(sh(self.repo, "git", "log", "--format=%s"), "init")
         self.assertEqual(self.events().count("checks.fix_failed"), 1)
+
+    def two_gates(self) -> driver.Context:
+        """Final gates `full` (needs ok.txt) and `slow` (always passes), in that order."""
+
+        cfg = self.tmp / "config.toml"
+        cfg.write_text('[commands.full]\nrun = "test -f ok.txt"\n[commands.slow]\nrun = "true"\n'
+                       '[gates]\nfinal = ["full", "slow"]\n')
+        return driver.Context(self.run, self.fixer, None, config.load(cfg),
+                              config.AgentSpec("claude", "opus", "high"), self.repo, {})
+
+    def started(self) -> list[str]:
+        return [e["gate"] for e in runlog.read_events(self.run.path) if e["event"] == "gate.start"]
+
+    def test_the_first_failing_gate_ends_the_pass_and_the_fix_is_checked_with_all_of_them(self):
+        self.assertEqual(checks.final_gates(self.two_gates(), config.AgentSpec("claude", "opus", "high")), "passed")
+        # `slow` did not run on the code that failed `full`; the fix's check ran both.
+        self.assertEqual(self.started(), ["full", "full", "slow"])
+
+    def test_with_nothing_fixed_the_gates_after_the_failed_one_still_run_before_a_pass(self):
+        self.fixer.unchanged = "No code changes: nothing in the change causes this.\n\n## Evidence\n- read the log\n"
+        ctx = self.two_gates()
+        ran = implement.run_gates
+
+        def flaky(names, *args, **kwargs):
+            if self.fixer.prompts:
+                (self.repo / "ok.txt").write_text("x\n")  # the second try of `full` passes, as a flaky test does
+                sh(self.repo, "git", "add", "-A")
+            return ran(names, *args, **kwargs)
+
+        with mock.patch.object(checks.implement, "run_gates", flaky):
+            outcome = checks.final_gates(ctx, config.AgentSpec("claude", "opus", "high"))
+        self.assertEqual(outcome, "passed")
+        self.assertEqual(self.started(), ["full", "full", "slow"])  # `slow` ran before placido called it passed
 
     def test_a_resumed_run_does_not_run_them_again(self):
         self.run.event("final_gates.passed", attempt=1)

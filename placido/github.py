@@ -571,7 +571,10 @@ def _check_key(check: dict[str, Any]) -> tuple[str, str]:
 
 
 def _title(record: dict[str, Any], run_dir: Path) -> str:
-    return str(record.get("issue_title") or run_dir.parent.name)
+    """The pull request's title: the change's own, from the agreement (spec.change_title),
+    or the issue's when the agreement names none."""
+
+    return spec.change_title(spec.issue_dir(run_dir)) or str(record.get("issue_title") or run_dir.parent.name)
 
 
 def _await_ci(
