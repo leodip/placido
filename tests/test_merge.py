@@ -64,15 +64,11 @@ class MergeTest(SettleCase):
                      "CI still runs: data", "1 follow-up not settled", "1 review comment left for you"):
             self.assertTrue(any(part in p for p in found), (part, found))
 
-    def test_a_pull_request_checked_before_its_base_moved_is_not_merged(self):
+    def test_a_pull_request_whose_base_moved_since_it_was_checked_still_merges(self):
         self.hub.lacking = 2  # another pull request was merged since CI ran on this one
-        self.assertEqual(self.problems(), [
-            "pull request #450 was checked without 2 commits main has gained since; `placido run` takes them in"
-            " and checks it again"])
-        self.hub.lacking = github.GitHubError("git fetch: no route")
-        self.assertIn("cannot tell whether pull request #450 holds every commit of main", self.problems()[0])
-        self.hub.lacking, self.hub.conflict = 2, True  # a conflict says it once
-        self.assertEqual(len(self.problems()), 1)
+        self.assertEqual(self.problems(), [])  # several merge in a row; the base's CI is read after the last
+        self.hub.conflict = True  # only a conflict sends it back to the run
+        self.assertEqual(self.problems(), ["pull request #450 conflicts with its base; `placido run` takes the base in"])
 
     def test_a_run_that_did_not_pass_or_is_at_work_again_is_not_merged(self):
         self.run.event("run.reopened", reason="pull request #450 conflicts with main")

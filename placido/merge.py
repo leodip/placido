@@ -6,10 +6,14 @@ while they are away from the computer. It squash-merges only a pull request the 
 has finished, and otherwise says what is in the way, every reason at once. It never
 merges past one: what a reason names is the user's to look at, and to merge by hand.
 
-Finished includes current: the pull request's head holds every commit its base has now
-(decided 2026-12-01, after five pull requests merged in two minutes left goiabada's
-`main` red: two of them, each green, had taken the same migration number). So pull
-requests merge one at a time, each checked on the base the one before it left.
+Finished does not include current. A pull request that merges without a conflict is
+merged although its base has gained commits since it was checked, so several merge in
+a row, and the base's own CI, read once after the last of them, says whether they
+hold together (decided with the user 2026-12-01, in the evening). That morning the
+rule was the opposite, after two green pull requests had each taken migration 000098
+and goiabada's `main` no longer started: each merge then cost the next pull request
+40 minutes of CI and last gates, four of them most of three hours, and the user took
+it back. Only a conflict sends a pull request back to `placido run`.
 """
 
 from __future__ import annotations
@@ -17,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from placido import comments, config, github, runlog, settle
+from placido import comments, config, runlog, settle
 
 
 def problems(run_dir: Path, settings: config.Config, hub: Any) -> list[str]:
@@ -40,16 +44,6 @@ def problems(run_dir: Path, settings: config.Config, hub: Any) -> list[str]:
     head = hub.pr_head(number)
     if hub.conflicting(number):
         found.append(f"pull request #{number} conflicts with its base; `placido run` takes the base in")
-    else:
-        base = str(runlog.read_record(run_dir).get("base") or settings.base)
-        try:
-            missing = hub.lacks(base, head)
-        except (github.GitHubError, ValueError) as error:
-            found.append(f"cannot tell whether pull request #{number} holds every commit of {base}: {str(error)[-200:]}")
-        else:
-            if missing:
-                found.append(f"pull request #{number} was checked without {missing} commit{'s' if missing != 1 else ''}"
-                             f" {base} has gained since; `placido run` takes them in and checks it again")
     pushed = (runlog.last_event(run_dir, "github.pushed") or {}).get("commit")
     if pushed and head != pushed:
         found.append(f"pull request #{number} holds commits the run did not push")

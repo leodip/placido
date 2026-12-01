@@ -571,13 +571,10 @@ class BaseMergeTest(DeliverCase):
         self.gh.state = "MERGED"
         self.assertEqual(github.unfinished(ctx, self.hub), "")
 
-    def test_an_ended_run_is_unfinished_while_its_pull_request_lacks_commits_of_the_base(self):
+    def test_an_ended_run_stays_ended_when_its_base_only_gained_commits(self):
         ctx = self.ctx()
         self.run.event("pr.opened", url="https://github.com/leodip/goiabada/pull/461", number=461)
-        self.gh.lacking = 2
-        self.assertEqual(github.unfinished(ctx, self.hub),
-                         "pull request #461 was checked without 2 commits main has gained since")
-        self.gh.lacking = 0
+        self.gh.lacking = 2  # another pull request was merged first, without a conflict
         self.assertEqual(github.unfinished(ctx, self.hub), "")
 
     def test_a_branch_that_lacks_commits_of_the_base_takes_them_in_before_it_is_pushed(self):

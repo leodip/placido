@@ -2791,6 +2791,15 @@ ran:
     request opens on the base as it is, not as it was when the run started.
   - So pull requests merge one at a time. After each merge the next is behind, and
     costs one more CI run and one more round of the last gates before it merges.
+  - Taken back the same evening. The user handed five pull requests to his Manager:
+    the first merged, and the second went back to 12 minutes of CI and 25 of e2e, with
+    three more to follow. His words: "merge, merge, merge, merge... check CI once in
+    the end", and "what they need to act on are rebases and conflict fixing".
+    `placido merge` no longer refuses a pull request for commits its base has gained,
+    and `placido run` no longer reopens an ended run for them. A conflict still does
+    both. A first delivery still takes the base in before it pushes, which costs
+    nothing. What two green pull requests break together now shows on the base's own
+    CI after the merges, and whoever merged reads it once, after the last.
 - After the retro on goiabada's five runs of 2026-11-30 (944, 948, 712, 719, 914):
   - The final and last gates stop at the first one that fails. `unit` failed within a
     minute in three runs, and the other tiers ran on for seven more before the fixer
