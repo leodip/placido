@@ -2806,3 +2806,12 @@ ran:
     the same migration number. A number chosen around an unmerged branch can land
     below one already merged, and nothing notices; the same number taken twice is
     now found when the second pull request takes the base in before its merge.
+- A slice of prose alone and the mutation check (2026-12-01). goiabada #978's second
+  slice added two paragraphs to a guide no test reads. Placido refused it for "0
+  mutations killed", the implementer asked, and the question went to the user, with
+  "waive it" as the recommended option though nothing could carry a waiver to placido.
+  The user's answer was to mutate the code the two paragraphs describe.
+  - The implementer's prompt, the refusal and the skill now say that: a slice of prose
+    mutates what its sentences claim, with the test that should notice.
+  - A decision about a slice can say `**Mutations:** none`, as one can set its gates,
+    for the slice where no test covers anything it changes or states.

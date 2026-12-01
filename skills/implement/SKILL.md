@@ -75,6 +75,14 @@ it. **Killed** means a test failed: good. **Survived** means no test noticed: ad
 strengthen a test and mutate again, or say in your evidence why the mutation does not
 change behavior. When your prompt asks for no mutations, skip this.
 
+A slice that changes only prose (a guide, a docs page) has no code of its own to break.
+Mutate the code its sentences describe: for each claim worth checking, break what the
+sentence says and run the test that should notice. A guide that says "an index has the
+same name on every engine" is checked by renaming one index and seeing the parity test
+fail. Only when no test covers anything the slice changes or states, ask whether the
+slice needs none, and record the answer as a decision about the slice with the line
+`**Mutations:** none`. Never run a command that only reads back the text you wrote.
+
 ## Benchmark
 
 When your prompt names the agreement's benchmark and this slice can move the number,

@@ -170,14 +170,27 @@ class CheckTest(SliceTestCase):
     def test_too_few_mutations_and_no_gates_run(self):
         (self.repo / "feature.txt").write_text("done\n")
         problems = self.check()
-        self.assertEqual(problems, ["0 mutations killed; the slice needs 1. Use `placido mutate` as your prompt shows."])
+        self.assertEqual(len(problems), 1)
+        self.assertIn("0 mutations killed; the slice needs 1. Use `placido mutate` as your prompt shows.", problems[0])
+        self.assertIn("A slice that changes only prose mutates the code its sentences describe", problems[0])
         self.assertNotIn("gate.start", [e["event"] for e in runlog.read_events(self.run.path)])
+
+    def test_a_decision_that_the_slice_needs_no_mutations_is_taken(self):
+        (self.repo / "feature.txt").write_text("done\n")
+        decisions.path(self.run.path).write_text(
+            "## D1 · 03-implement-slice-2 · 2026-12-01\n**Question:** Nothing here is read by a test.\n"
+            "**Decision:** It needs none.\n**Why:** A guide has no test.\n**Mutations:** none\n")
+        self.assertEqual(self.check(), [])
+        decisions.path(self.run.path).write_text(  # about another slice: it does not count
+            "## D1 · 03-implement-slice-99 · 2026-12-01\n**Question:** q\n**Decision:** d\n**Why:** w\n**Mutations:** none\n")
+        self.assertIn("0 mutations killed", self.check()[0])
 
     def test_repeating_a_mutation_counts_once(self):
         self.settings = settings(self.CONFIG.replace("mutations = 1", "mutations = 2"))
         (self.repo / "feature.txt").write_text("done\n")
         self.kill(2, same=True)
-        self.assertEqual(self.check(), ["1 mutation killed; the slice needs 2. Use `placido mutate` as your prompt shows."])
+        (problem,) = self.check()
+        self.assertIn("1 mutation killed; the slice needs 2. Use `placido mutate` as your prompt shows.", problem)
         self.kill(2)
         self.assertEqual(self.check(), [])
 

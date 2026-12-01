@@ -23,6 +23,15 @@ later one, so the agreement stays sealed:
 
     **Gates:** `unit --race`, `lint`
 
+A decision about a slice may say, the same way, that it needs no killed mutations:
+
+    **Mutations:** none
+
+Decided 2026-12-01: goiabada #978's second slice added two paragraphs to a guide no
+test reads, placido refused it for "0 mutations killed", and nothing could carry "this
+slice has nothing to mutate" to placido. An implementer first aims its mutations at
+the code its prose describes, and asks for this only when no test covers any of it.
+
 Decided 2026-11-03: on #718 slice 4's sealed gate could not run (`go test -race` in a
 devcontainer that pins cgo off). The user chose another gate, but nothing could carry
 the choice to placido, so the implementer edited the sealed slices and their seal by
@@ -42,6 +51,7 @@ from placido import spec
 FILE = "decisions.md"
 HEADING = re.compile(r"^## D(\d+) · (\S+)", re.MULTILINE)
 GATES = re.compile(r"^\*\*Gates:\*\*(.*)$", re.MULTILINE)
+MUTATIONS = re.compile(r"^\*\*Mutations:\*\*[ \t]*none\b", re.MULTILINE | re.IGNORECASE)
 QUESTION = "question-{n}.md"  # an asked question, kept in the step folder
 
 
@@ -88,6 +98,21 @@ def gates(run_dir: Path, slice_id: Any) -> Gates | None:
         )
         found = Gates(int(mark.group(1)), [g.strip() for g in listed], problem)
     return found
+
+
+def no_mutations(run_dir: Path, slice_id: Any) -> int | None:
+    """The number of the decision that says this slice needs no killed mutations, or
+    None when none does. A decision is about the slice when the step that recorded it
+    implements it."""
+
+    file = path(run_dir)
+    text = file.read_text(encoding="utf-8") if file.is_file() else ""
+    marks = list(HEADING.finditer(text))
+    for mark, following in zip(marks, [*marks[1:], None]):
+        about = mark.group(2).endswith(f"-implement-slice-{slice_id}")
+        if about and MUTATIONS.search(text, mark.end(), following.start() if following else len(text)):
+            return int(mark.group(1))
+    return None
 
 
 def asked(folder: Path) -> int:

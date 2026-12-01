@@ -113,6 +113,14 @@ def decided_gates_problems(entry: dict[str, Any], settings: config.Config, run_d
     return problems
 
 
+# What a slice with no code of its own does about mutations: goiabada #978's second
+# slice, two paragraphs in a guide, was refused for killing none and stopped to ask.
+PROSE = ("A slice that changes only prose mutates the code its sentences describe: break what a sentence"
+         " claims, and run the test that should notice. Only when no test covers anything the slice changes"
+         " or states, ask whether it needs none, and record the answer as a decision about this slice with"
+         " the line `**Mutations:** none`.")
+
+
 def prompt(run_dir: Path, worktree: Path, entry: dict[str, Any], settings: config.Config) -> str:
     folder = spec.issue_dir(run_dir)
     notes = worktree / NOTES
@@ -144,7 +152,7 @@ def prompt(run_dir: Path, worktree: Path, entry: dict[str, Any], settings: confi
         lines.append(
             f"- **Mutations:** at least {settings.mutations} killed, aimed at the riskiest behavior of"
             " this slice, with `placido mutate <file> --replace \"<old>\" --with \"<new>\" --"
-            " <narrow test command>`."
+            f" <narrow test command>`. {PROSE}"
         )
     menu = config.command_menu(settings)
     return "\n".join(lines) + "\n\n" + (menu or "The project defines no commands.\n")
@@ -238,7 +246,7 @@ def check(
         )
     if not git(worktree, "status", "--porcelain"):
         problems.append("the worktree has no changes.")
-    if settings.mutations:
+    if settings.mutations and decisions.no_mutations(run.path, entry.get("id")) is None:
         records = mutate.read(result.parent)
         # Distinct mutations only: running the same one twice proves nothing new.
         killed = len({
@@ -247,7 +255,7 @@ def check(
         if killed < settings.mutations:
             problems.append(
                 f"{killed} mutation{'s' if killed != 1 else ''} killed; the slice needs"
-                f" {settings.mutations}. Use `placido mutate` as your prompt shows."
+                f" {settings.mutations}. Use `placido mutate` as your prompt shows. {PROSE}"
             )
     if problems:
         return problems
