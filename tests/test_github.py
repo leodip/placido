@@ -29,10 +29,15 @@ class FakeGh:
         self.lag = 0  # after each push, how many polls GitHub still has the previous head
         self.behind = 0
         self.conflicting = False  # whether GitHub says the pull request conflicts with its base
+        self.lacking = 0  # how many commits of the base the branch does not hold
         self.state = "OPEN"  # the pull request's state, as GitHub has it
 
     def __call__(self, argv, timeout=None):
         self.calls.append(argv)
+        if argv[0] == "git" and "fetch" in argv:
+            return Result(0, "")
+        if argv[0] == "git" and "rev-list" in argv:
+            return Result(0, f"{self.lacking}\n")
         if argv[0] == "git":
             self.behind = self.lag
             return Result(0, "pushed")
@@ -168,7 +173,8 @@ class DeliverTest(DeliverCase):
     def test_push_open_post_follow_ups_and_wait_for_green(self):
         self.gh.checks = [[], [check("build", "pending")], [check("build", "pass"), check("lint", "skipping")]]
         self.assertEqual(self.deliver(), "green")
-        self.assertEqual(self.gh.calls[0][:5], ["git", "-C", str(self.repo), "push", "--set-upstream"])
+        self.assertEqual([argv[3] for argv in self.gh.calls[:3]], ["fetch", "rev-list", "push"])  # it asks first
+        self.assertEqual(self.gh.calls[2][:5], ["git", "-C", str(self.repo), "push", "--set-upstream"])
         create = next(argv for argv in self.gh.calls if argv[1:3] == ["pr", "create"])
         self.assertEqual(create[create.index("--title") + 1], "Rate limiter counts half moves")
         self.assertEqual(create[create.index("--base") + 1], "main")
@@ -557,6 +563,26 @@ class BaseMergeTest(DeliverCase):
         self.assertEqual(github.unfinished(ctx, self.hub), "pull request #461 conflicts with main")
         self.gh.state = "MERGED"
         self.assertEqual(github.unfinished(ctx, self.hub), "")
+
+    def test_an_ended_run_is_unfinished_while_its_pull_request_lacks_commits_of_the_base(self):
+        ctx = self.ctx()
+        self.run.event("pr.opened", url="https://github.com/leodip/goiabada/pull/461", number=461)
+        self.gh.lacking = 2
+        self.assertEqual(github.unfinished(ctx, self.hub),
+                         "pull request #461 was checked without 2 commits main has gained since")
+        self.gh.lacking = 0
+        self.assertEqual(github.unfinished(ctx, self.hub), "")
+
+    def test_a_branch_that_lacks_commits_of_the_base_takes_them_in_before_it_is_pushed(self):
+        self.merged_elsewhere("OTHER", "theirs\n")
+        self.gh.lacking = 1
+        self.gh.checks = [[check("build", "pass")]]
+        with mock.patch.object(github.start, "origin_repo", return_value="leodip/goiabada"):  # the origin is local here
+            self.assertEqual(self.deliver(), "green")
+        self.assertEqual((self.repo / "OTHER").read_text(), "theirs\n")  # CI checks the two together
+        self.assertEqual(len(self.events("base.merged")), 1)
+        pushed = self.events("github.pushed")
+        self.assertEqual([e["commit"] for e in pushed], [sh(self.repo, "git", "rev-parse", "HEAD")])
 
     def test_an_ended_run_is_unfinished_while_follow_ups_are_not_settled(self):
         from dataclasses import replace

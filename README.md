@@ -108,7 +108,10 @@ is posted, pushed, or merged until you pick it (see
 10. **Merge.** The merge is yours, on GitHub. `placido merge` does it for you when you
    hand it over: it squash-merges a pull request the run has finished (ended and
    passed, CI green, no conflict, every comment answered, every follow-up settled,
-   nothing left for you), and otherwise says what is in the way.
+   nothing left for you), and otherwise says what is in the way. It also refuses a
+   pull request that lacks commits its base has gained since: two pull requests that
+   are each green can break the base together. `placido run` then takes the base in
+   and checks the two together, so several pull requests merge one at a time.
 11. **Close.** After the merge, `placido close` runs your project's teardown,
    removes the worktree and its workspace, brings your base branch up to date, and
    deletes the issue's branch once its pull request is merged. An unmerged branch

@@ -2779,3 +2779,15 @@ ran:
   (`tell.BEGAN`): a slice from its first attempt, the review with the final gates
   before it, CI from the wait, the last gates from their start, the run from its
   start. An event that ends nothing (`pr.opened`, `notify`) carries none.
+- A pull request merges only on the base as it is now (2026-12-01). The user handed
+  five finished pull requests to his Manager for the night. `placido merge` merged
+  them in two minutes, 33 seconds apart, and goiabada's `main` no longer started: #966
+  and #970 had each added migration 000098. Each was green on the base it was built
+  from, and their file names differ, so git saw no conflict.
+  - `placido merge` refuses a pull request whose head lacks commits its base has
+    gained since, as it refuses a conflict, and names `placido run`.
+  - `placido run` on an ended run takes the base in, and CI and the last gates check
+    the result, as they do after a conflict. A first delivery does the same, so a pull
+    request opens on the base as it is, not as it was when the run started.
+  - So pull requests merge one at a time. After each merge the next is behind, and
+    costs one more CI run and one more round of the last gates before it merges.

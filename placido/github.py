@@ -97,6 +97,17 @@ class GitHub:
             "gh", "pr", "view", str(number), "-R", self.repo, "--json", "headRefOid", "--jq", ".headRefOid",
         ).strip()
 
+    def lacks(self, base: str, head: str = "HEAD") -> int:
+        """How many commits of the base, as origin has it now, `head` does not hold. A
+        pull request whose head lacks some was checked without them, and its green says
+        nothing of the two together: goiabada #966 and #970 each added migration 000098,
+        each was green, they were merged 33 seconds apart, and `main` no longer started
+        (2026-12-01)."""
+
+        git = ("git", "-C", str(self.worktree))
+        self._call(*git, "fetch", "-q", "origin", base, timeout=300)
+        return int(self._call(*git, "rev-list", "--count", f"{head}..origin/{base}").strip() or 0)
+
     def conflicting(self, number: int) -> bool:
         """Whether GitHub says the pull request conflicts with its base. It runs no
         workflow on such a pull request, so its checks say nothing about the change."""
@@ -257,7 +268,8 @@ def deliver(
     ctx: "driver.Context", fixer: Any, github: GitHub | None = None,  # noqa: F821
     sleep: Callable[[float], None] = time.sleep, clock: Callable[[], float] = time.monotonic,
 ) -> str:
-    """Push, open or update the pull request, file follow-ups, wait for CI and fix it,
+    """Take the base in when it has commits the branch lacks, push, open or update the
+    pull request, file follow-ups, wait for CI and fix it,
     then answer the review comments the project's reviewers left (placido/comments.py),
     once CI has concluded, red or not: a reviewer's comments do not wait on CI, and a
     failure placido could not fix is no reason to leave them (#869, 2026-11-20).
@@ -277,6 +289,11 @@ def deliver(
     github = github or GitHub(repo, ctx.worktree)
     branch = record.get("branch") or implement.git(ctx.worktree, "rev-parse", "--abbrev-ref", "HEAD")
 
+    if _lacks(github, str(record.get("base") or ctx.settings.base)):
+        # CI and the last gates are to check the change on the base as it is now. A merge
+        # that cannot be finished leaves the branch as it was, and CI says what it finds.
+        status.show(run.path, status.text(status.WORKING, "taking the base in"))
+        take_in_base(ctx, fixer)
     status.show(run.path, status.text(status.WORKING, "pushing"))
     github.push(branch)
     run.event("github.pushed", branch=branch, commit=implement.git(ctx.worktree, "rev-parse", "HEAD"))
@@ -304,9 +321,11 @@ def deliver(
 
 def unfinished(ctx: "driver.Context", github: GitHub | None = None) -> str:  # noqa: F821
     """Why a run that has ended must deliver once more, or "" when it need not: its pull
-    request is open and conflicts with its base. The base moves after a run ends, when
-    another pull request is merged first; GitHub then runs no CI on this one, and it
-    cannot be merged, so the run's "green" no longer says anything (#958, 2026-11-30)."""
+    request is open and conflicts with its base, or lacks commits of it. The base moves
+    after a run ends, when another pull request is merged first. With a conflict GitHub
+    runs no CI on this one, and it cannot be merged, so the run's "green" no longer says
+    anything (#958, 2026-11-30). Without one it can be merged, and its green is of the
+    change alone, not of the change on the base as it is now (GitHub.lacks)."""
 
     run = ctx.run
     opened = runlog.last_event(run.path, "pr.opened")
@@ -321,14 +340,32 @@ def unfinished(ctx: "driver.Context", github: GitHub | None = None) -> str:  # n
     number = int(opened["number"])
     if not github.is_open(number):
         return ""
+    base = str(record.get("base") or ctx.settings.base)
     if github.conflicting(number):
-        return f"pull request #{number} conflicts with {record.get('base') or ctx.settings.base}"
+        return f"pull request #{number} conflicts with {base}"
+    missing = _lacks(github, base)
+    if missing:
+        return f"pull request #{number} was checked without {_commits(missing)} {base} has gained since"
     from placido import settle
 
     left = settle.unsettled(ctx)
     if left:
         return f"{left} follow-up{'s' if left != 1 else ''} of pull request #{number} {'are' if left != 1 else 'is'} not settled"
     return ""
+
+
+def _lacks(github: GitHub, base: str) -> int:
+    """GitHub.lacks for the worktree's head, or 0 when origin cannot be asked: delivery
+    goes on, and `placido merge` asks again and refuses when it cannot tell."""
+
+    try:
+        return github.lacks(base)
+    except (GitHubError, ValueError):
+        return 0
+
+
+def _commits(count: int) -> str:
+    return f"{count} commit{'s' if count != 1 else ''}"
 
 
 def refresh_body(ctx: "driver.Context", github: GitHub | None = None) -> None:  # noqa: F821

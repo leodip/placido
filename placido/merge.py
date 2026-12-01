@@ -5,6 +5,11 @@ Decided with the user 2026-11-29: the merge is theirs by default, on GitHub, and
 while they are away from the computer. It squash-merges only a pull request the run
 has finished, and otherwise says what is in the way, every reason at once. It never
 merges past one: what a reason names is the user's to look at, and to merge by hand.
+
+Finished includes current: the pull request's head holds every commit its base has now
+(decided 2026-12-01, after five pull requests merged in two minutes left goiabada's
+`main` red: two of them, each green, had taken the same migration number). So pull
+requests merge one at a time, each checked on the base the one before it left.
 """
 
 from __future__ import annotations
@@ -32,10 +37,21 @@ def problems(run_dir: Path, settings: config.Config, hub: Any) -> list[str]:
         found.append("the run's last gates fail")
     if not hub.is_open(number):
         return found + [f"pull request #{number} is not open"]
+    head = hub.pr_head(number)
     if hub.conflicting(number):
         found.append(f"pull request #{number} conflicts with its base; `placido run` takes the base in")
+    else:
+        base = str(runlog.read_record(run_dir).get("base") or settings.base)
+        try:
+            missing = hub.lacks(base, head)
+        except (github.GitHubError, ValueError) as error:
+            found.append(f"cannot tell whether pull request #{number} holds every commit of {base}: {str(error)[-200:]}")
+        else:
+            if missing:
+                found.append(f"pull request #{number} was checked without {missing} commit{'s' if missing != 1 else ''}"
+                             f" {base} has gained since; `placido run` takes them in and checks it again")
     pushed = (runlog.last_event(run_dir, "github.pushed") or {}).get("commit")
-    if pushed and hub.pr_head(number) != pushed:
+    if pushed and head != pushed:
         found.append(f"pull request #{number} holds commits the run did not push")
     checks = hub.checks(number)
     failed = [str(c.get("name")) for c in checks if c.get("bucket") in ("fail", "cancel")]

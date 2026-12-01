@@ -1,4 +1,4 @@
-from placido import merge, runlog
+from placido import github, merge, runlog
 from tests.test_comments import PR, thread
 from tests.test_settle import SettleCase
 
@@ -9,6 +9,7 @@ class MergeHub:
     def __init__(self, base, head: str) -> None:
         self._base, self.head = base, head
         self.open, self.conflict = True, False
+        self.lacking: int | Exception = 0  # commits of the base the head does not hold
         self.check_list = [{"name": "build", "bucket": "pass"}, {"name": "bot", "bucket": "skipping"}]
         self.merged: list[int] = []
 
@@ -23,6 +24,11 @@ class MergeHub:
 
     def pr_head(self, number: int) -> str:
         return self.head
+
+    def lacks(self, base: str, head: str = "HEAD") -> int:
+        if isinstance(self.lacking, Exception):
+            raise self.lacking
+        return self.lacking
 
     def checks(self, number: int) -> list[dict]:
         return self.check_list
@@ -57,6 +63,16 @@ class MergeTest(SettleCase):
         for part in ("conflicts with its base", "holds commits the run did not push", "CI failed: build",
                      "CI still runs: data", "1 follow-up not settled", "1 review comment left for you"):
             self.assertTrue(any(part in p for p in found), (part, found))
+
+    def test_a_pull_request_checked_before_its_base_moved_is_not_merged(self):
+        self.hub.lacking = 2  # another pull request was merged since CI ran on this one
+        self.assertEqual(self.problems(), [
+            "pull request #450 was checked without 2 commits main has gained since; `placido run` takes them in"
+            " and checks it again"])
+        self.hub.lacking = github.GitHubError("git fetch: no route")
+        self.assertIn("cannot tell whether pull request #450 holds every commit of main", self.problems()[0])
+        self.hub.lacking, self.hub.conflict = 2, True  # a conflict says it once
+        self.assertEqual(len(self.problems()), 1)
 
     def test_a_run_that_did_not_pass_or_is_at_work_again_is_not_merged(self):
         self.run.event("run.reopened", reason="pull request #450 conflicts with main")
