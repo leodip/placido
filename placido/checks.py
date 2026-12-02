@@ -68,15 +68,37 @@ def last_outcome(ctx: "driver.Context") -> str | None:  # noqa: F821
     return "passed" if ended[-1]["event"] == "last_gates.passed" else "failed"
 
 
+def kept(ctx: "driver.Context") -> bool:  # noqa: F821
+    """Whether the last gates' pass stands although the code has changed since: the run
+    had ended with them passed, and was reopened because its pull request conflicts with
+    its base. The merge that takes the base in is checked by the fixer's gates and by CI,
+    and the last gates do not run on it again (decided with the user 2026-12-01: goiabada's
+    take 25 minutes, and a conflict among several pull requests merged in a row would
+    cost each of them that once more)."""
+
+    events = list(runlog.read_events(ctx.run.path))
+    ended = [n for n, e in enumerate(events) if e.get("event") in ("last_gates.passed", "last_gates.gave_up")]
+    reopened = [n for n, e in enumerate(events) if e.get("event") == "run.reopened"]
+    if not ended or not reopened or events[ended[-1]].get("event") != "last_gates.passed":
+        return False
+    return reopened[-1] > ended[-1] and "conflicts with" in str(events[reopened[-1]].get("reason"))
+
+
 def last_gates(ctx: "driver.Context", fixer: "config.AgentSpec") -> str:  # noqa: F821
     """Run the last gates on the code as it is committed now, fixing failures; "passed",
     "none", or "failed". With their outcome on this very code already, they do not run
-    again: a failure is not retried, since the pull request is flagged with it. A fix
-    they needed is committed, and not pushed: the caller delivers it."""
+    again: a failure is not retried, since the pull request is flagged with it. Nor do
+    they run again on a run reopened for a conflict (kept). A fix they needed is
+    committed, and not pushed: the caller delivers it."""
 
     known = last_outcome(ctx)
     if known is not None:
         return known
+    if kept(ctx):
+        now = tree(ctx.worktree)
+        if (runlog.last_event(ctx.run.path, "last_gates.kept") or {}).get("tree") != now:
+            ctx.run.event("last_gates.kept", tree=now, reason="they passed before the base was taken in for a conflict")
+        return "passed"
     turn = 1 + sum(1 for e in runlog.read_events(ctx.run.path)
                    if e.get("event") in ("last_gates.passed", "last_gates.gave_up"))
     return _gates(ctx, fixer, "last", list(ctx.settings.last_gates), turn)

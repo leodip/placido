@@ -147,6 +147,26 @@ class FinalGatesTest(unittest.TestCase):
         self.assertIn("last_gates.passed", self.events())
         self.assertEqual(self.events().count("gate.start"), 2)
 
+    def test_the_last_gates_do_not_run_again_on_a_run_reopened_for_a_conflict(self):
+        ctx, agent = self.ctx(final="", last="full"), config.AgentSpec("claude", "opus", "high")
+        (self.repo / "ok.txt").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "the change")
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")
+        self.run.event("run.end", outcome="passed")
+        self.run.event("run.reopened", reason="pull request #987 conflicts with main")
+        (self.repo / "README").write_text("the base, taken in\n")
+        sh(self.repo, "git", "commit", "-qam", "Merge main")
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")  # other code, and they do not run on it
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")
+        self.assertEqual((self.events().count("last_gates.start"), self.events().count("last_gates.kept")), (1, 1))
+        self.run.event("run.end", outcome="passed")
+        self.run.event("run.reopened", reason="1 follow-up of pull request #987 is not settled")
+        (self.repo / "README").write_text("a follow-up, settled in code\n")
+        sh(self.repo, "git", "commit", "-qam", "settle a follow-up")
+        self.assertEqual(checks.last_gates(ctx, agent), "passed")  # reopened for something else: they run
+        self.assertEqual(self.events().count("last_gates.start"), 2)
+
     def test_the_last_gates_run_again_only_on_code_they_have_not_seen(self):
         (self.repo / "ok.txt").write_text("x\n")
         sh(self.repo, "git", "add", "-A")

@@ -2800,6 +2800,11 @@ ran:
     both. A first delivery still takes the base in before it pushes, which costs
     nothing. What two green pull requests break together now shows on the base's own
     CI after the merges, and whoever merged reads it once, after the last.
+  - The last gates do not run again on a run reopened for a conflict (the user, the
+    same evening: "Skip e2e after a conflict fix. do this"). #987 conflicted once
+    #984 was merged before it. The fixer's gates and CI check the merge that takes
+    the base in; goiabada's 25 minutes of e2e do not run on it. `last_gates.kept`
+    records it. A run reopened for anything else still runs them on changed code.
 - After the retro on goiabada's five runs of 2026-11-30 (944, 948, 712, 719, 914):
   - The final and last gates stop at the first one that fails. `unit` failed within a
     minute in three runs, and the other tiers ran on for seven more before the fixer
