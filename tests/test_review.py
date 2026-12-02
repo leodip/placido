@@ -394,6 +394,26 @@ class FallbackTest(LoopTestCase):
         self.assertEqual(self.loop().outcome, "failed")
         self.assertEqual(self.runner.models, [("review", "gpt-6.2-sol")] * 2)
 
+    def test_a_reviewer_that_stops_without_its_result_gets_one_fresh_session(self):
+        self.runner.failures = ["no-result", "no-result"]
+        self.assertEqual(self.loop().outcome, "failed")
+        self.assertEqual(self.runner.models, [("review", "gpt-6.2-sol")] * 2)
+
+    def test_a_fixer_that_stops_without_its_result_gets_one_fresh_session(self):
+        # Goiabada #965: the fixer was given up on with its fix made, and the run stopped
+        self.runner.failures = [None, "no-result"]  # review 1, then the fixer
+        self.runner.reviews = [
+            {"findings": [finding(1, "blocking")]},
+            {"findings": [], "verdicts": [{"id": "R1-1", "verdict": "resolved"}]},
+        ]
+        self.runner.fixes = [{"answers": {"R1-1": "fixed"}, "change": "code"}]
+        account = self.loop()
+        self.assertEqual(account.outcome, "passed")
+        self.assertEqual(self.runner.models[1:3], [("fix", "opus"), ("fix", "opus")])
+        self.assertIn("review round 1 fix failed (no-result", sh(self.repo, "git", "stash", "list"))
+        fresh = [e for e in runlog.read_events(self.run.path) if e["event"].endswith("fresh_session")]
+        self.assertEqual([(e["role"], e["reason"]) for e in fresh], [("fix", "no-result")])
+
     def test_a_refused_fixer_is_replaced_and_starts_clean(self):
         self.runner.failures = [None, "refusal"]  # review 1, then the fixer
         self.runner.reviews = [

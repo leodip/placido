@@ -18,6 +18,11 @@ from placido import runlog
 from placido.config import AgentSpec, Config
 
 SWITCH = ("refusal", "quota", "unavailable")  # failures another agent may get past
+# Failures a fresh session of the same agent may get past, so a step gets one before its
+# stage fails: its context overflowed, it stopped without its result after a nudge, or it
+# quit. The fixer of Goiabada #965 ended "no-result" with its fix made, and the run sat
+# stopped until morning (2026-12-02).
+FRESH = ("context", "no-result", "agent-exited")
 WHAT = {"refusal": "refused it", "quota": "is out of quota", "unavailable": "cannot run for this login"}
 
 # Whose quota each agent spends: claude, codex and agy run on their subscriptions, and

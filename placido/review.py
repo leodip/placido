@@ -304,7 +304,7 @@ class Loop:
                 # A fresh reviewer takes over the same round, from the earlier rounds' files.
                 if step.agent:
                     self.runner.close_agent(step.agent, step.pane, step.path, self.reviewer.agent)
-                overflowed = overflowed or step.outcome == "context"
+                overflowed = overflowed or step.outcome in fallback.FRESH
                 self.reviewer, agent, pane = self.reviewers.current, "", ""
                 step = self._review_round(round_, budget, "", "", fix_commits, resolutions, pending, done)
             if step.outcome != "success":
@@ -395,13 +395,13 @@ class Loop:
 
     def _carry_on(self, role: str, chain: fallback.Chain, step: Any, overflowed: bool) -> bool:
         """Whether a failed step gets another go: on the next agent after a refusal or a
-        quota, or once in a fresh session after its context overflowed."""
+        quota, or once in a fresh session after a failure of fallback.FRESH."""
 
         message = step.failure.message if getattr(step, "failure", None) else ""
         if step.outcome in fallback.SWITCH:
             return chain.switch(step.outcome, message, step=step.path.name)
-        if step.outcome == "context" and not overflowed:
-            self._event("fresh_session", role=role, step=step.path.name, reason="context")
+        if step.outcome in fallback.FRESH and not overflowed:
+            self._event("fresh_session", role=role, step=step.path.name, reason=step.outcome)
             return True
         if step.outcome == "auth":
             self._notify(f"{chain.current.agent} is logged out",
@@ -528,7 +528,7 @@ class Loop:
         overflowed = False
         while step.outcome != "success" and self._carry_on("fix", self.fixers, step, overflowed):
             # The next fixer starts clean: the partial fixes are set aside, as for a slice.
-            overflowed = overflowed or step.outcome == "context"
+            overflowed = overflowed or step.outcome in fallback.FRESH
             if implement.git(self.worktree, "status", "--porcelain"):
                 message = f"placido: {self.PREFIX} round {round_} fix failed ({step.outcome}, {self.run.path.name})"
                 implement.git(self.worktree, "stash", "push", "--include-untracked", "-m", message)

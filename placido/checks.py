@@ -29,7 +29,7 @@ from dataclasses import replace
 from pathlib import Path
 from typing import Any
 
-from placido import decisions, gate, implement, runlog, spec, status
+from placido import decisions, fallback, gate, implement, runlog, spec, status
 from placido.step import Step
 
 SKILL = Path(__file__).resolve().parent.parent / "skills" / "checks" / "SKILL.md"
@@ -210,8 +210,19 @@ def fix(
                             f" (`git reset --hard {head}`), or write the result of a fix.")
         return problems
 
-    step = ctx.runner("fix", fixer, prompt(ctx, what, logs, gates), name=f"fix-{label}",
-                      check=check, ask=implement.blocked)
+    def start() -> Any:
+        return ctx.runner("fix", fixer, prompt(ctx, what, logs, gates), name=f"fix-{label}",
+                          check=check, ask=implement.blocked)
+
+    step = start()
+    if step.outcome in fallback.FRESH:
+        # One fresh session, started clean: what the first left half done is set aside.
+        ctx.run.event("checks.fresh_session", what=what, step=step.path.name, reason=step.outcome)
+        if implement.git(ctx.worktree, "status", "--porcelain"):
+            message = f"placido: fix of {what} failed ({step.outcome}, {ctx.run.path.name})"
+            implement.git(ctx.worktree, "stash", "push", "--include-untracked", "-m", message)
+            ctx.run.event("worktree.stashed", message=message)
+        step = start()
     if step.outcome != "success":
         ctx.run.event("checks.fix_failed", what=what, outcome=step.outcome)
         return False

@@ -547,6 +547,7 @@ Placido reads why from the agent's own session file and responds by itself:
 | Quota | Waits for the reset in the same session if it comes within `quota_wait`, otherwise falls back to an agent on another subscription |
 | Overloaded, 5xx, dropped connection | Tries again in the same session after 2, 5, and 10 minutes |
 | Context window full, despite auto-compact | Starts once more in a fresh session, then stops |
+| The agent goes quiet without writing its result, or quits | Waits while a command it started still runs (Claude Code, Antigravity), reminds it once, then starts once more in a fresh session, then stops |
 | Logged out | Stops and tells you |
 
 Codex runs one shared daemon for all its sessions, from the folder of whichever

@@ -227,9 +227,12 @@ def _waiting(folder: Path) -> bool:
     return ask_.pending(folder) or gate.pending(folder)
 
 
+# It tells a waiting agent to keep waiting: the fixer of Goiabada #965 read "you stopped"
+# as an order, killed the browser tests it was waiting for, and started them again.
 NUDGE = (
-    "You stopped without writing {result}. Finish the task in {prompt}, "
-    "then write your result to {result}."
+    "You stopped without writing {result}. If a command you started is still running, "
+    "do not stop it or start it again: wait for it in this turn, without ending the turn. "
+    "Then finish the task in {prompt}, and write your result to {result}."
 )
 
 # After a failed turn that waiting can cure, the same session carries on: nothing

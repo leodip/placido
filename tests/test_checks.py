@@ -23,10 +23,14 @@ class FakeFixer:
         self.prompts: list[str] = []
         self.unchanged: str | None = None  # a result saying nothing in the change causes the failure
         self.touch = False  # and a file written all the same
+        self.stops: list[str] = []  # steps that end without a result, with half a fix in the worktree
 
     def __call__(self, role, agent, task, name=None, check=None, ask=None, **kwargs):
         self.prompts.append(task)
         folder = self.run.step_dir(len(self.prompts), name)
+        if self.stops:
+            (self.worktree / "half.txt").write_text("x\n")
+            return StepResult(self.stops.pop(0), folder)
         if self.unchanged is not None:
             if self.touch:
                 (self.worktree / "try.txt").write_text("x\n")
@@ -87,6 +91,22 @@ class FinalGatesTest(unittest.TestCase):
         self.assertEqual(self.events().count("final_gates.failed"), 1)
         self.assertIn("final_gates.passed", self.events())
         self.assertEqual(self.events().count("gate.start"), 2)  # the failure, and the fix's check; not again
+
+    def test_a_fixer_that_stops_without_its_result_gets_one_fresh_session(self):
+        self.fixer.stops = ["no-result"]
+        outcome = checks.final_gates(self.ctx(), config.AgentSpec("claude", "opus", "high"))
+        self.assertEqual(outcome, "passed")
+        self.assertEqual(len(self.fixer.prompts), 2)
+        self.assertIn("checks.fresh_session", self.events())
+        self.assertFalse((self.repo / "half.txt").exists())  # set aside: the second starts clean
+        self.assertIn("failed (no-result", sh(self.repo, "git", "stash", "list"))
+
+    def test_a_fixer_that_stops_twice_fails_the_fix(self):
+        self.fixer.stops = ["no-result", "no-result"]
+        outcome = checks.final_gates(self.ctx(), config.AgentSpec("claude", "opus", "high"))
+        self.assertEqual(outcome, "failed")
+        self.assertEqual(len(self.fixer.prompts), 2)
+        self.assertEqual(self.events().count("checks.fix_failed"), 1)
 
     def test_gives_up_after_the_fixes(self):
         self.fixer.repairs = [False, False]

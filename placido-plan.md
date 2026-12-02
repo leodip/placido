@@ -2829,3 +2829,17 @@ ran:
     mutates what its sentences claim, with the test that should notice.
   - A decision about a slice can say `**Mutations:** none`, as one can set its gates,
     for the slice where no test covers anything it changes or states.
+- An agent waiting on its own command was given up on (2026-12-02). The fixer of
+  goiabada #965 (agy) made its fix, started the browser tests in the background and
+  ended its turn to wait for them. Placido read that as stopped, nudged it, and two
+  minutes later ended the step `no-result`, the review failed, and the run sat stopped
+  from 03:09 until the user was back.
+  - Placido reads agy's sign of running commands, the `1 task(s)` in the last line of
+    its screen, as it reads Claude Code's, and waits for them.
+  - The nudge tells a waiting agent to keep waiting: the fixer had killed its tests and
+    started them again on reading "You stopped".
+  - A step that ends `no-result` or `agent-exited` gets one fresh session before its
+    stage fails, as a context overflow did already (`fallback.FRESH`): in the review,
+    settle and comment loops, and for the fixer of failing gates, CI and a base merge.
+    Slices had their attempts already. `placido pr` is left as it was: its steps are
+    attended, and an agent that quit there is the user's doing.
