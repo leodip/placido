@@ -176,7 +176,7 @@ def first_prompt(
         f"Follow the placido review skill in {review.SKILLS / 'review' / 'SKILL.md'}, its section on"
         " settling follow-ups: you judge the follow-ups below, rather than review the change afresh.",
         "",
-        *review._paths(run_dir, worktree, "review"),
+        *review._paths(run_dir, worktree, "review", measure=False),
         f"- **Project notes for follow-ups:** {notes if notes.is_file() else 'none'}",
         f"- **The pull request:** {pr}",
         f"- **The follow-ups:** {items_md}: {len(items)}, numbered as the pull request shows them.",
@@ -251,7 +251,8 @@ class Loop(review.Loop):
                 self.run.path, self.worktree, folder, self.folder / "items.md", self.items, self.pr, budget,
                 self.fix, self.settings,
             )
-        return super()._reviewer_task(folder, round_, budget, fix_commits, resolutions, earlier, handover) + self._about()
+        return (super()._reviewer_task(folder, round_, budget, fix_commits, resolutions, earlier, handover)
+                + self._about() + review.measure_built(self.run.path, fix_commits, handover))
 
     def _fixer_task(self, folder: Path, open_path: Path, review_md: Path) -> str:
         return super()._fixer_task(folder, open_path, review_md) + self._about()

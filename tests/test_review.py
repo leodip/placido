@@ -502,6 +502,26 @@ class FollowUpTest(LoopTestCase):
         fixer = review.fixer_prompt(self.run.path, self.repo, self.tmp / "f", self.tmp / "o", self.tmp / "r", self.settings)
         self.assertNotIn("Benchmark", fixer)
 
+    def test_a_round_that_only_judges_does_not_measure_the_benchmark(self):
+        # Goiabada #965: 3 minutes on one follow-up, and over 20 on the browser suite, twice
+        from placido import comments, settle
+
+        (self.run.path.parent / "agreement.md").write_text("# Agreement\n\n## Benchmark\nThe suite's wall time.\n- **Command:** e2e\n- **Baseline:** 14.7\n- **Target:** 8 or less\n\n")
+        folder, items = self.tmp / "f", self.tmp / "items.md"
+        judging = (
+            settle.first_prompt(self.run.path, self.repo, folder, items, [], "pr-url", 4, True, self.settings),
+            comments.first_prompt(self.run.path, self.repo, folder, items, [], "pr-url", ("bot",), 3, self.settings),
+        )
+        for text in judging:
+            self.assertNotIn("Benchmark", text)
+            self.assertIn("**Agreement:**", text)
+        # the rounds after it verify what was built, and measure it when a fix changed code
+        self.assertIn("a number that misses its target", review.measure_built(self.run.path, "abc123", None))
+        self.assertEqual(review.measure_built(self.run.path, "", None), "")  # nothing built
+        self.assertEqual(review.measure_built(self.run.path, "abc123", [folder]), "")  # its own prompt says it
+        (self.run.path.parent / "agreement.md").write_text("# Agreement\n")
+        self.assertEqual(review.measure_built(self.run.path, "abc123", None), "")
+
     def test_the_fixer_hears_of_the_commit_subject_limit(self):
         fixer = review.fixer_prompt(self.run.path, self.repo, self.tmp / "f", self.tmp / "o", self.tmp / "r", self.settings)
         self.assertIn(implement.subject_line(), fixer)

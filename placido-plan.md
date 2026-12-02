@@ -2848,3 +2848,14 @@ ran:
     fixer's seven edited files still there. The reviewer is given the commits but
     reads and runs the files as they are, so a review that found nothing would have
     passed, the e2e gate with it, and the pull request gone out without those files.
+- The round that judges does not measure the benchmark (2026-12-02, decided with the
+  user). The first round of the follow-up and review-comment loops reused the review's
+  header, with its line "Benchmark: measure it on the change". #965's judge settled its
+  one follow-up in 3 minutes and spent over 20 on the benchmark, the browser suite
+  twice; judging took 2 to 3 minutes in the six runs before it. The rounds after it,
+  which verify what a fix built, are told to measure it when the fix changed code. Given up: the number
+  measured again after the base was merged in; the last gates and CI run on that code.
+  - Not taken: skipping the judge for a follow-up the agreement already reserves for its
+    own issue (the judge also sees that it still holds and has no duplicate), and
+    starting the last gates when the pull request opens (in 7 of 16 runs code changed
+    after that, and a 25-minute run on the shared e2e server would have been repeated).

@@ -143,7 +143,12 @@ def check_resolutions(path: Path, open_findings: list[dict[str, Any]]) -> list[s
 # ---- prompts -------------------------------------------------------------------------
 
 
-def _paths(run_dir: Path, worktree: Path, role: str) -> list[str]:
+def _paths(run_dir: Path, worktree: Path, role: str, measure: bool = True) -> list[str]:
+    """What every prompt of a review names. measure: whether a reviewer is told to measure
+    the agreement's benchmark. A round that only judges follow-ups or comments is not: the
+    review measured it, and Goiabada #965's judge spent 3 minutes on its one follow-up and
+    over 20 on the benchmark, the browser suite twice (2026-12-02)."""
+
     record = runlog.read_record(run_dir)
     notes = worktree / ".placido" / "notes" / f"{role}.md"
     lines = [
@@ -153,12 +158,25 @@ def _paths(run_dir: Path, worktree: Path, role: str) -> list[str]:
         f"- **Project notes for this role:** {notes if notes.is_file() else 'none'}",
         decisions.prompt_line(run_dir),
     ]
-    if role == "review" and spec.benchmark(spec.issue_dir(run_dir)):
-        lines.append(
-            f"- **Benchmark:** the agreement's {spec.BENCHMARK} section. Measure it on the change with"
-            " its command: a number that misses its target is a blocking spec finding."
-        )
+    if role == "review" and measure and spec.benchmark(spec.issue_dir(run_dir)):
+        lines.append(BENCHMARK)
     return lines
+
+
+BENCHMARK = (
+    f"- **Benchmark:** the agreement's {spec.BENCHMARK} section. Measure it on the change with"
+    " its command: a number that misses its target is a blocking spec finding."
+)
+
+
+def measure_built(run_dir: Path, fix_commits: str, handover: list[Path] | None) -> str:
+    """What a later round of a loop whose first round only judged is told beside its task:
+    to measure the benchmark, when a fix changed code and the agreement has one. The round
+    that judged was not told, and a reviewer taking over is, by its own prompt."""
+
+    if not fix_commits or handover or not spec.benchmark(spec.issue_dir(run_dir)):
+        return ""
+    return f"\n{BENCHMARK}\n"
 
 
 # Said first in every review prompt: what this work is. OpenAI's safety system refused
