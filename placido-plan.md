@@ -2843,3 +2843,8 @@ ran:
     settle and comment loops, and for the fixer of failing gates, CI and a base merge.
     Slices had their attempts already. `placido pr` is left as it was: its steps are
     attended, and an agent that quit there is the user's doing.
+  - A review starts from a clean worktree: what a step that did not finish left
+    uncommitted is set aside in a stash first. #965 was resumed with the given-up
+    fixer's seven edited files still there. The reviewer is given the commits but
+    reads and runs the files as they are, so a review that found nothing would have
+    passed, the e2e gate with it, and the pull request gone out without those files.

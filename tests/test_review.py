@@ -139,6 +139,16 @@ class LoopTest(LoopTestCase):
         self.assertEqual(self.runner.closed, ["review-w1-p2"])
         self.assertEqual([c[1] for c in self.runner.calls], ["review"])
 
+    def test_a_review_sets_aside_what_an_unfinished_step_left_uncommitted(self):
+        # Goiabada #965, resumed with a given-up fixer's edits in the worktree
+        (self.repo / "greet.py").write_text("half a fix\n")
+        self.runner.reviews = [{"findings": []}]
+        self.assertEqual(self.loop().outcome, "passed")
+        self.assertNotIn("half a fix", (self.repo / "greet.py").read_text())
+        self.assertIn("left uncommitted before the review started", sh(self.repo, "git", "stash", "list"))
+        stashed = [e for e in runlog.read_events(self.run.path) if e["event"] == "worktree.stashed"]
+        self.assertEqual(len(stashed), 1)
+
     def test_a_blocking_fix_is_verified_by_the_resumed_reviewer(self):
         self.runner.reviews = [
             {"findings": [finding(1, "blocking")]},

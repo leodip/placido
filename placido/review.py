@@ -275,10 +275,22 @@ class Loop:
     def _budget(self) -> int:
         return self.settings.final_rounds
 
+    def _start_clean(self) -> None:
+        """Set aside what a step that did not finish left uncommitted. The reviewer is given
+        the commits, but reads and runs the files as they are: Goiabada #965 was resumed
+        with a given-up fixer's seven edited files in the worktree, where a review that
+        found nothing would have passed on fixes no commit carried (2026-12-02)."""
+
+        if implement.git(self.worktree, "status", "--porcelain"):
+            message = f"placido: left uncommitted before the {self.PREFIX} started ({self.run.path.name})"
+            implement.git(self.worktree, "stash", "push", "--include-untracked", "-m", message)
+            self.run.event("worktree.stashed", message=message)
+
     def __call__(self) -> Review:
         account = Review()
         budget = self._budget()
         self._event("start", budget=budget)
+        self._start_clean()
         # Each review starts on the configured agents; a move to a fallback holds
         # until the review ends, since the same change would likely be refused again.
         starts = lambda event: event.get("event") == f"{self.PREFIX}.start"  # noqa: E731
