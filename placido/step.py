@@ -165,6 +165,11 @@ TRUST_DIALOGS = (
 # shells or monitors means the agent is waiting, not done.
 FOOTER_LINE = re.compile(r"\bdone \d{1,2}:\d{2}")
 RUNNING = re.compile(r"·\s*\d+ (?:shells?|monitors?)\b")
+# Antigravity does the same, and names its running commands in the last line of its
+# screen: "auto · Gemini 4 Neon · high · 1 task(s) · /tasks". Placido did not read that
+# line, so the fixer of Goiabada #965 was nudged while its browser tests ran, started
+# them again, and was given up on two minutes later with the fix made (2026-12-02).
+AGY_TASKS = re.compile(r"·\s*[1-9]\d* task\(s\)")
 BACKGROUND_LIMIT = 3600  # longest wait on an agent's background work before nudging it
 ASK_POLL = 5  # seconds between looks at whether the step's `placido ask` still waits for its answer
 # Quitting with background work running asks first; placido stops the work, so no
@@ -186,7 +191,10 @@ def background_running(screen: str) -> bool:
     if footers and "still running" in footers[-1] and RUNNING.search(footers[-1]):
         return True
     bars = [line for line in lines if "permissions on" in line]
-    return bool(bars and RUNNING.search(bars[-1]))
+    if bars and RUNNING.search(bars[-1]):
+        return True
+    last = next((line for line in reversed(lines) if line.strip()), "")
+    return bool(AGY_TASKS.search(last))
 
 
 # Herdr error codes meaning the agent is no longer running in its pane.

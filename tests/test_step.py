@@ -506,6 +506,10 @@ class BackgroundScreenTest(unittest.TestCase):
             "✻ Cooked for 9s · done 6:01 PM · 1 shell, 1 monitor still running\n\n❯ \n",
             "❯ \n  ⏵⏵ bypass permissions on · 1 shell · ← for agents\n",
             "  ⏵⏵ bypass permissions on · 2 shells\n",
+            # Antigravity, as the fixer of Goiabada #965 stood when it was given up on
+            "  Running the 8 runnable system tests under 300 ms hold.\n\n────\n>\n────\n"
+            "  ● [03:09:32] set -euo pipefail WORK=... running\n────\n"
+            "? for shortcuts            auto · Gemini 4 Neon · high · 1 task(s) · /tasks\n\n",
         ):
             with self.subTest(screen=screen):
                 self.assertTrue(step.background_running(screen))
@@ -516,6 +520,10 @@ class BackgroundScreenTest(unittest.TestCase):
             # an older footer still on screen, above the newest one
             "✻ Brewed · done 6:01 PM · 1 shell still running\n● Done.\n✻ Cooked · done 6:04 PM\n",
             "● I ran 2 shells in the background earlier; both are done.\n",
+            "? for shortcuts            auto · Gemini 4 Neon · high\n",
+            # its own words about tasks, above a status line that names none
+            "  The bar said high · 1 task(s) · /tasks a minute ago.\n────\n>\n────\n"
+            "? for shortcuts            auto · Gemini 4 Neon · high\n",
         ):
             with self.subTest(screen=screen):
                 self.assertFalse(step.background_running(screen))
