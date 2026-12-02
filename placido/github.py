@@ -37,6 +37,16 @@ PROGRESS_SECONDS = 60  # how often the live view says what CI is still running
 LOG_LINES = 400  # the tail of each failed job's log handed to the fixer
 BASE_MERGES = 2  # how often one wait for CI takes the base in, when the pull request conflicts with it
 JOB = re.compile(r"/actions/runs/(\d+)/job/(\d+)")
+# What gh and git print when the trouble is GitHub's own and passes by itself: a query
+# its servers failed, a 5xx answer, a connection that broke. One such answer to `gh pr
+# checks` stopped the run of #911 two seconds into its wait for CI (2026-12-02).
+PASSING = re.compile(
+    r"Something went wrong while executing your query|HTTP 50[0234]\b|\b50[234] (?:Bad Gateway|Service Unavailable"
+    r"|Gateway Time-?out)|Internal Server Error|connection reset|connection refused|unexpected EOF"
+    r"|TLS handshake timeout|i/o timeout|Could not resolve host|temporary failure in name resolution",
+    re.IGNORECASE,
+)
+PAUSES = (5, 20, 60)  # the seconds waited before each further try of a call GitHub failed
 COMMENT_ID = re.compile(r"#issuecomment-(\d+)$")
 # The review threads of a pull request, each with its comments in order: the first
 # started the thread, on a line of the change, and the rest reply to it.
@@ -58,11 +68,29 @@ class GitHubError(RuntimeError):
     pass
 
 
+def patient(run: Runner, sleep: Callable[[float], None] = time.sleep) -> Runner:
+    """`run`, trying a call again when it failed with trouble that is GitHub's own and
+    passes by itself (PASSING), after each of PAUSES. A call that still fails then, or
+    fails for any other reason, answers as it did."""
+
+    def call(argv: list[str], timeout: float | None = 30) -> Any:
+        result = run(argv, timeout=timeout)
+        for pause in PAUSES:
+            if result.code == 0 or not PASSING.search(result.out):
+                break
+            sleep(pause)
+            result = run(argv, timeout=timeout)
+        return result
+
+    return call
+
+
 class GitHub:
     """The few gh and git calls delivery needs, against one repository."""
 
-    def __init__(self, repo: str, worktree: Path, run: Runner = run_answer) -> None:
-        self.repo, self.worktree, self._run = repo, worktree, run
+    def __init__(self, repo: str, worktree: Path, run: Runner = run_answer,
+                 sleep: Callable[[float], None] = time.sleep) -> None:
+        self.repo, self.worktree, self._run = repo, worktree, patient(run, sleep)
 
     def _call(self, *argv: str, timeout: float = 120) -> str:
         result = self._run(list(argv), timeout=timeout)

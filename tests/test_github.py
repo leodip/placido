@@ -616,3 +616,41 @@ class BaseMergeTest(DeliverCase):
         self.assertEqual([e["outcome"] for e in self.events("ci.result")], ["conflict", "green"])
         self.assertEqual(len(self.events("base.merged")), 1)
         self.assertEqual(len(self.events("github.pushed")), 2)
+
+
+class GitHubTroubleTest(unittest.TestCase):
+    """A call that GitHub itself failed is tried again before the run hears of it."""
+
+    BROKEN = ("GraphQL: Something went wrong while executing your query on 2026-12-02T22:10:43Z."
+              " Please include `E49D:39715` when reporting this issue.")
+
+    def hub(self, answers: list[Result]) -> github.GitHub:
+        self.calls, self.waits = [], []
+
+        def run(argv, timeout=None):
+            self.calls.append(argv)
+            return answers.pop(0) if len(answers) > 1 else answers[0]
+
+        return github.GitHub("leodip/goiabada", Path("."), run, self.waits.append)
+
+    def test_checks_that_github_failed_once_are_asked_for_again(self):
+        hub = self.hub([Result(1, self.BROKEN), Result(0, json.dumps([check("build", "pass")]))])
+        self.assertEqual([entry["name"] for entry in hub.checks(998)], ["build"])
+        self.assertEqual((len(self.calls), self.waits), (2, [5]))
+
+    def test_a_call_github_keeps_failing_fails_after_its_tries(self):
+        hub = self.hub([Result(1, self.BROKEN)])
+        with self.assertRaisesRegex(github.GitHubError, "Something went wrong"):
+            hub.checks(998)
+        self.assertEqual((len(self.calls), self.waits), (4, list(github.PAUSES)))
+
+    def test_a_call_that_fails_for_another_reason_is_not_tried_again(self):
+        hub = self.hub([Result(1, "GraphQL: Could not resolve to a PullRequest with the number of 998.")])
+        with self.assertRaises(github.GitHubError):
+            hub.pr_head(998)
+        self.assertEqual((len(self.calls), self.waits), (1, []))
+
+    def test_checks_still_running_are_an_answer_and_not_trouble(self):
+        hub = self.hub([Result(8, json.dumps([check("build", "pending")]))])
+        self.assertEqual(len(hub.checks(998)), 1)
+        self.assertEqual((len(self.calls), self.waits), (1, []))

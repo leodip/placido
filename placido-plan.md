@@ -2859,3 +2859,12 @@ ran:
     own issue (the judge also sees that it still holds and has no duplicate), and
     starting the last gates when the pull request opens (in 7 of 16 runs code changed
     after that, and a 25-minute run on the shared e2e server would have been repeated).
+- A call GitHub failed is tried again (2026-12-02). Two seconds into #911's wait for CI,
+  `gh pr checks` answered "GraphQL: Something went wrong while executing your query" and
+  the run stopped with "delivery to GitHub failed". The Manager resumed it 20 seconds
+  later and it went on, but it spent the one resume the user allows a run. Every gh and
+  git call of a delivery now goes through `github.patient`: trouble that is GitHub's
+  own (`PASSING`) is tried again after 5, 20 and 60 seconds; any other failure, and a
+  command placido itself timed out, answers at once as before. A write tried again
+  after a failure that had in fact gone through can post a comment twice; a stopped
+  run costs more. `placido pr` (prgh.py) is attended and unchanged.
