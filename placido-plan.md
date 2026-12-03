@@ -2884,3 +2884,10 @@ ran:
   reviewer run it. What the sample misses, the gates find and the run fixes. The user
   on 2026-12-02, about #965's benchmark of two suite sweeps: "I just don't want long
   sweeps!"
+- Claude Code's question about an added folder is answered (2026-12-03). Claude Code
+  2.1.336 asks "Adding a new directory … Is this a directory you created or one you
+  trust?" for each `--add-dir` folder the session has not worked in. Only the confined
+  scan of `placido pr` passes `--add-dir`, and its round folder is new with every run,
+  so the scan of #1017 waited for the user. It joins the trust questions placido
+  answers yes itself (option B of 2026-10-02): the folders are the ones placido names,
+  and the worktree's host paths are the base's until the scan has passed.

@@ -152,6 +152,10 @@ class TrustDialog:
 # is seen on the yes option.
 TRUST_DIALOGS = (
     TrustDialog("Is this a project you created or one you trust?", "Yes, I trust this folder", "❯"),
+    # Claude Code 2.1.336 asks this for each --add-dir folder it has not worked in: the
+    # round's folder of a confined scan, new with every `placido pr` (#1017, 2026-12-03).
+    # The folders are the ones placido itself names.
+    TrustDialog("Is this a directory you created or one you trust?", "Yes, add it", "❯"),
     TrustDialog("Trust this folder? Codex can read, edit, and run files here", "Trust and continue", "›"),
     # agy is told its folder is trusted (agy_settings); this answers it should it ask.
     TrustDialog("Do you trust the contents of this project?", "Yes, I trust this folder", "> "),

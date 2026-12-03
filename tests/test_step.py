@@ -40,6 +40,7 @@ class FakeHerdr:
         self.pending: str | None = None  # the behaviour of the turn in progress
         self.starting = False
         self.codex = False  # the trust question is codex's: yes first, marked with ›
+        self.added = False  # the trust question is Claude Code's for an --add-dir folder: yes selected
         self.agy = False  # the trust question is agy's: yes first, marked with >
         self.notice = False  # codex's startup warning panel is showing
         self.questions = 0  # questions an interviewing agent asks before writing its result
@@ -173,6 +174,14 @@ class FakeHerdr:
                 "Accessing workspace:\n\n/wt\n\nDo you trust the contents of this project?\n\n"
                 "Antigravity CLI requires permission to read, edit, and execute files here.\n\n"
                 f"{marks[0]} Yes, I trust this folder\n{marks[1]} No, exit\n\n  ↑/↓ Navigate · enter Confirm\n"
+            )
+        if self.trust is not None and self.added:
+            marks = ["❯" if self.trust == i else " " for i in (0, 1)]
+            return (
+                "Adding a new directory:\n\n/runs/pr-1017/rounds/1\n\n"
+                "This session hasn't worked here before. Is this a directory you created or one you trust?\n"
+                "Claude Code'll be able to read, edit, and execute files here.\n\nSecurity guide\n\n"
+                f"{marks[0]} No, start without it\n{marks[1]} Yes, add it\n\nEnter to confirm · Esc to exit\n"
             )
         if self.trust is not None and self.codex:
             marks = ["›" if self.trust == i else " " for i in (0, 1)]
@@ -594,6 +603,16 @@ class DialogTest(StepTestCase):
         self.assertNotIn("agent.blocked", self.events())
         self.assertFalse(any(c[0] == "notify" for c in self.fake.calls))
         self.assertEqual(len(self.fake.prompts()), 1)
+
+    def test_the_question_about_a_folder_added_to_the_session_is_answered_too(self):
+        self.fake.startup_dialog = "trust"
+        self.fake.added = True
+        result = self.step()
+        self.assertEqual(result.outcome, "success")
+        keys = [c[1] for c in self.fake.calls if c[0] == "keys"]
+        self.assertEqual(keys, [("down",), ("enter",)])
+        self.assertIn("agent.trusted", self.events())
+        self.assertNotIn("agent.blocked", self.events())
 
     def test_codex_trust_question_is_answered_too(self):
         self.fake.startup_dialog = "trust"
