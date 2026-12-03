@@ -22,6 +22,15 @@ to supply:** the code, its history, the tools, a published specification, or a p
 you run settle them. The project's own documents (`AGENTS.md` or `CLAUDE.md`, a
 glossary, ADRs) and the role notes your prompt names say how the project thinks.
 
+**A probe is small.** It answers one question and runs for a few minutes: one test
+file, one page, one request, one database engine. Never run a whole test suite, or a
+copy of one, in the interview, and never to learn ahead of time which tests a change
+would break: reading the tests answers most of that, the run's gates find the rest,
+and the run fixes what they find. A measurement that would take more than ten minutes
+is taken on a sample that takes less, and the agreement says on what. The interview
+of #995 was over in 22 minutes, and five runs of a browser suite then kept the build
+waiting for two and a half hours (2026-12-03).
+
 When your prompt names an earlier run that deferred this issue, or the issue's
 comments say when to start it, check that first: whether it has come to pass, and what
 that run found, so you build on its measurements rather than take them all again.
@@ -160,8 +169,10 @@ implementer details its own slice against the code as it is then.
 
 **When the issue's goal is a number** (faster, smaller, fewer, lighter), make it a
 **benchmark**, so each slice measures its progress instead of claiming it. Agree on
-the command that measures it, today's baseline, and the target. Measure the baseline
-now, in a probe, and say on what. When nothing can measure it yet, the first slice
+the command that measures it, today's baseline, and the target. Every slice's
+implementer and the reviewer run that command too, so choose one that takes minutes: a
+sample of the suite, a fixed number of repeats of the test in question, one engine.
+Measure the baseline now, in a probe, and say on what. When nothing can measure it yet, the first slice
 builds the benchmark, and the baseline is what it measures before anything else
 changes. Each implementer then reports the number before and after its slice, the
 reviewer holds the change to the target, and the pull request shows how it moved.

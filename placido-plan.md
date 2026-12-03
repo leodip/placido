@@ -2875,3 +2875,12 @@ ran:
   why", and gets the label `[followups] label` names, where the repository has it
   (Goiabada: `follow-up`). The user chose the label over a suffix on the title: Triage
   and the release notes read titles.
+- A probe in the interview is small (2026-12-03). #995's interview was settled in 22
+  minutes; the interviewer then ran the browser suite three times and its system tests
+  three times on the local stack, 2 h 20 min, to learn which existing tests the fix
+  would break. Nothing limited a probe. The spec skill now says: a probe runs for a
+  few minutes, never a whole suite or a copy of one, a longer measurement is sampled,
+  and a benchmark's command is one that takes minutes, since every slice and the
+  reviewer run it. What the sample misses, the gates find and the run fixes. The user
+  on 2026-12-02, about #965's benchmark of two suite sweeps: "I just don't want long
+  sweeps!"
