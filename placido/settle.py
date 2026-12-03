@@ -38,7 +38,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from placido import alerts, comments, config, followups, github, implement, review, runlog, status
+from placido import alerts, comments, config, followups, github, implement, issues, review, runlog, status
 
 NOTES = Path(".placido") / "notes" / "followups.md"
 FAILED = "followups-failed"  # deliver's outcome when settling the follow-ups failed
@@ -308,6 +308,21 @@ def left_out(account: review.Review, pass_: int) -> list[dict[str, Any]]:
     ]
 
 
+def _origin(run_dir: Path, home: str, repo: str, pr: str, number: int) -> str:
+    """The line a filed follow-up says where it came from with: the issue the run worked
+    on, when it is on GitHub, and the run's pull request (number, in the repository
+    home, at pr). The user reads it in the issue, and GitHub links the new issue from
+    both. Filed in another repository, each is named in full."""
+
+    record = runlog.read_record(run_dir)
+    source = issues.repo_of(str(record.get("issue_source") or ""))
+    issue = record.get("issue_number") if source else None
+    request = f"#{number}" if repo == home else pr
+    if not issue:
+        return f"Follow-up filed by Placido from pull request {request}."
+    return f"Follow-up of {'' if source == repo else source}#{issue}, filed by Placido from pull request {request}."
+
+
 def _file(ctx: Any, hub: github.GitHub, pr: str, number: int, item: Item, answer: dict[str, Any]) -> dict[str, Any]:
     """File one follow-up as an issue, once; its outcome. One that cannot be filed is
     left for the user, with the reason."""
@@ -320,13 +335,14 @@ def _file(ctx: Any, hub: github.GitHub, pr: str, number: int, item: Item, answer
         found = item.draft
         try:
             known = hub.labels(repo)
-            labels = [label for label in found.labels if label in known]
+            wanted = list(dict.fromkeys([*found.labels, ctx.settings.followups.label]))
+            wanted = [label for label in wanted if label]
+            labels = [label for label in wanted if label in known]
             body = followups.folder(run.path) / "filed" / f"{item.number}.md"
             body.parent.mkdir(parents=True, exist_ok=True)
-            origin = f"#{number}" if repo == hub.repo else pr
             why = followups._sentence(found.why or str(answer.get("text") or ""))
             body.write_text(
-                f"{found.body.rstrip()}\n\nLeft out of {origin}: {why}"
+                f"{found.body.rstrip()}\n\n{_origin(run.path, hub.repo, repo, pr, number)}\nLeft out because: {why}"
                 + (f" Raised in {found.raised}." if found.raised else "") + "\n", encoding="utf-8",
             )
             url = hub.file_issue(repo, found.title, labels, body)
@@ -335,7 +351,7 @@ def _file(ctx: Any, hub: github.GitHub, pr: str, number: int, item: Item, answer
             return {**answer, "outcome": "left", "text": f"Filing it failed ({str(error)[-160:]}); its draft is in"
                                                          " this comment"}
         run.event("settle.filed", ident=item.ident, number=item.number, url=url, repo=repo,
-                  dropped=[label for label in found.labels if label not in known])
+                  dropped=[label for label in wanted if label not in known])
         filed = runlog.last_event(run.path, "settle.filed")
     url, repo = str(filed["url"]), str(filed.get("repo") or hub.repo)
     name = f"#{github.number_of(url)}" if repo == hub.repo else f"{repo}#{github.number_of(url)}"

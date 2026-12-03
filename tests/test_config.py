@@ -402,8 +402,8 @@ class FixGatesTest(unittest.TestCase):
 class FollowupsSettingsTest(unittest.TestCase):
     def test_follow_ups_are_settled_unless_the_project_says_otherwise(self):
         self.assertEqual(load_text("").followups, config.Followups(True, 2, ()))
-        cfg = load_text('[followups]\nsettle = false\npasses = 1\nrepos = ["o/tool"]\n')
-        self.assertEqual(cfg.followups, config.Followups(False, 1, ("o/tool",)))
+        cfg = load_text('[followups]\nsettle = false\npasses = 1\nrepos = ["o/tool"]\nlabel = "follow-up"\n')
+        self.assertEqual(cfg.followups, config.Followups(False, 1, ("o/tool",), "follow-up"))
         with self.assertRaises(config.ConfigError):
             load_text('[followups]\nrepos = ["not a repository"]\n')
 

@@ -2868,3 +2868,10 @@ ran:
   command placido itself timed out, answers at once as before. A write tried again
   after a failure that had in fact gone through can post a comment twice; a stopped
   run costs more. `placido pr` (prgh.py) is attended and unchanged.
+- A filed follow-up says where it came from (2026-12-03, decided with the user). Its
+  last line was "Left out of #993: why", which names the pull request and not the
+  issue the run worked on, and nothing showed in the issue list. It now ends with
+  "Follow-up of #965, filed by Placido from pull request #993." and "Left out because:
+  why", and gets the label `[followups] label` names, where the repository has it
+  (Goiabada: `follow-up`). The user chose the label over a suffix on the title: Triage
+  and the release notes read titles.

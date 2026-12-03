@@ -63,6 +63,13 @@ class SettleCase(CommentsCase):
         folder.mkdir(exist_ok=True)
         (folder / f"{key}.md").write_text(DRAFT.replace("Move the audit comment", title))
 
+    def issue(self, number: int) -> None:
+        """The run worked on this issue of o/r."""
+
+        record = {**runlog.read_record(self.run.path), "issue_number": number,
+                  "issue_source": f"https://github.com/o/r/issues/{number}"}
+        (self.run.path / "run.json").write_text(json.dumps(record))
+
     def judged(self, *entries: dict, findings: int = 0) -> None:
         self.runner.reviews.append({"findings": [finding(n, "minor") for n in range(1, findings + 1)],
                                     "items": list(entries)})
@@ -157,7 +164,8 @@ class SettleTest(SettleCase):
         self.assertEqual(self.settle(), "green")
         (repo, title, labels, body), = self.hub.filed
         self.assertEqual((repo, title, labels), ("o/r", "Move the audit comment", ["go"]))  # `gone` is no label there
-        self.assertTrue(body.rstrip().endswith("Left out of #450: it predates this change."), body)
+        self.assertTrue(body.rstrip().endswith(
+            "Follow-up filed by Placido from pull request #450.\nLeft out because: it predates this change."), body)
         self.assertEqual(self.events("settle.filed")[0]["dropped"], ["gone"])
         self.assertIn("> **Filed as [#461](https://github.com/o/r/issues/461).**", self.comment())
         self.assertEqual((self.hub.pushes, self.ci_calls), (0, 0))  # no code changed, so nothing to wait for
@@ -270,12 +278,13 @@ class SpentTest(SettleCase):
     def test_a_pass_after_the_ones_that_fix_only_files_or_skips(self):
         self.follow_up("F1")
         self.judged({"item": 1, "verdict": "file", "why": "a defect in the tool", "repo": "o/tool"})
+        self.issue(440)  # another repository gets the issue and the pull request named in full
         self.settle()
         self.assertIn("**Verdicts:** file or skip only.", self.runner.tasks[0])
         self.assertIn("**Other repositories placido may file in:** o/tool", self.runner.tasks[0])
         (repo, _, labels, body), = self.hub.filed
         self.assertEqual((repo, labels), ("o/tool", []))
-        self.assertIn(f"Left out of {PR}:", body)  # another repository gets the pull request's address
+        self.assertIn(f"Follow-up of o/r#440, filed by Placido from pull request {PR}.\nLeft out because:", body)
         self.assertIn("> **Filed as [o/tool#461](https://github.com/o/tool/issues/461).**", self.comment())
 
 
@@ -286,3 +295,25 @@ class OffTest(SettleCase):
         self.follow_up("F1")
         self.assertEqual(self.settle(), "green")
         self.assertEqual((self.runner.calls, settle.unsettled(self.ctx())), ([], 0))
+
+
+class MarkedTest(SettleCase):
+    CONFIG = "[followups]\nlabel = \"follow-up\"\n"
+
+    def test_a_filed_one_names_the_issue_it_came_from_and_gets_the_label(self):
+        self.hub.known["o/r"].add("follow-up")
+        self.issue(440)
+        self.follow_up("F1")
+        self.judged({"item": 1, "verdict": "file", "why": "a design of its own"})
+        self.settle()
+        (_, _, labels, body), = self.hub.filed
+        self.assertEqual(labels, ["go", "follow-up"])
+        self.assertTrue(body.rstrip().endswith(
+            "Follow-up of #440, filed by Placido from pull request #450.\nLeft out because: it predates this change."), body)
+
+    def test_a_repository_without_the_label_gets_the_issue_without_it(self):
+        self.follow_up("F1")
+        self.judged({"item": 1, "verdict": "file", "why": "a design of its own"})
+        self.settle()
+        self.assertEqual(self.hub.filed[0][2], ["go"])
+        self.assertEqual(self.events("settle.filed")[0]["dropped"], ["gone", "follow-up"])

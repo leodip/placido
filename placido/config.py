@@ -77,7 +77,7 @@ DEFAULTS: dict[str, Any] = {
     # off, leave them all drafted on the pull request for the user. `repos` names other
     # repositories placido may file an issue in, when a follow-up belongs to one (decided
     # 2026-11-30, after #958 ended with a one-comment follow-up left drafted).
-    "followups": {"settle": True, "passes": 2, "repos": []},
+    "followups": {"settle": True, "passes": 2, "repos": [], "label": ""},
     # `placido pr`: two reviewers from different vendors, one after the other; the gates
     # placido runs once for both (none named: the slice and the final gates); and the
     # paths setup and the gates run on this machine, which a pull request changes only as
@@ -217,6 +217,7 @@ class Followups:
     settle: bool = True  # fix or file each follow-up, rather than leave them drafted on the pull request
     passes: int = 2  # passes that may fix; a later one only files or skips
     repos: tuple[str, ...] = ()  # other repositories (owner/name) placido may file an issue in
+    label: str = ""  # the label every follow-up filed as an issue gets, where the repository has it
 
 
 @dataclass(frozen=True)
@@ -647,7 +648,8 @@ def _followups(data: dict[str, Any]) -> Followups:
     repos = table.get("repos", [])
     if not isinstance(repos, list) or not all(isinstance(r, str) and re.fullmatch(r"[\w.-]+/[\w.-]+", r) for r in repos):
         raise ConfigError("followups.repos: must be a list of repositories, each as owner/name")
-    return Followups(settle, passes, tuple(repos))
+    label = _typed(table, "label", DEFAULTS["followups"]["label"], "followups")
+    return Followups(settle, passes, tuple(repos), label.strip())
 
 
 def _resolve(data: dict[str, Any], source: Path | None, mine: dict[str, dict[str, str]] | None = None) -> Config:
@@ -780,6 +782,7 @@ def describe(config: Config, start: Path) -> str:
         "followups.settle": config.followups.settle,
         "followups.passes": config.followups.passes,
         "followups.repos": ", ".join(config.followups.repos) or "-",
+        "followups.label": config.followups.label or "-",
     }
     width = max(len(key) for key in settings)
     lines += ["", "[settings]"]

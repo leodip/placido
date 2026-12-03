@@ -386,13 +386,17 @@ fix_rounds = 3         # fixes, each reviewed in full in a round of its own, bef
 settle = true          # fix or file each follow-up before the run ends; false leaves them drafted for you
 passes = 2             # passes that may fix on the branch; a later one only files or skips
 repos  = []            # other repositories (owner/name) placido may file an issue in
+label  = ""            # a label every follow-up filed as an issue gets, such as "follow-up"; create it in the repository first
 ```
 
 What is small enough to fix on the pull request is the same for every project, and is
 in the review skill. What only your project knows, such as an area that always gets an
 issue of its own, goes in `.placido/notes/followups.md`. A follow-up that belongs to
 another repository is filed there only when `repos` names it, and is left for you
-otherwise. An item left for you is not marked settled, and holds `placido merge`.
+otherwise. An issue placido files ends by saying where it came from: "Follow-up of #965,
+filed by Placido from pull request #993", then why it was left out. With `label` it
+also shows as a follow-up in the issue list, and `gh issue list --label follow-up`
+lists them. An item left for you is not marked settled, and holds `placido merge`.
 
 ### Review comments
 
