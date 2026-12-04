@@ -22,7 +22,10 @@ and in the pull request's description, answers the review comment a follow-up ca
 from, pushes, and waits for CI and the reviewers again. What they raise on the new
 commits is answered as before, and what that leaves out is settled in the next pass.
 The first `[followups] passes` passes may fix; a later one only files or skips, so
-the passes end.
+the passes end. A review comment that answering them left out by placido's own rule,
+minor after the passes that fix or past the most, is filed or skipped, never built
+here: a build would be pushed and reviewed, and bring the next round of comments, so
+the rule would end nothing (#995, decided with the user 2026-12-04).
 
 An issue is filed in the run's own repository. A follow-up that belongs to another
 one (a defect in a tool, say) is filed there only when the project names it in
@@ -44,6 +47,8 @@ NOTES = Path(".placido") / "notes" / "followups.md"
 FAILED = "followups-failed"  # deliver's outcome when settling the follow-ups failed
 VERDICTS = ("fix here", "file", "skip")
 THREAD = re.compile(r"#discussion_r(\d+)$")
+FILE_ONLY = ("placido left this review comment out of the pull request by its own rule, and building it here"
+             " would bring another round of review comments.")
 REPO = re.compile(r"[\w.-]+/[\w.-]+")
 
 
@@ -89,6 +94,8 @@ def write(folder: Path, items: list[Item], pr: str, pass_: int) -> Path:
             lines.append("- **Labels:** " + ", ".join(f"`{label}`" for label in found.labels))
         if found.why:
             lines.append(f"- **Left out because:** {found.why}")
+        if found.file_only:
+            lines.append(f"- **Verdicts:** file or skip only: {FILE_ONLY}")
         if found.searched:
             lines.append(f"- **Searched:** {found.searched}")
         if found.raised:
@@ -114,6 +121,7 @@ def check_items(path: Path, items: list[Item], fix: bool) -> list[str]:
     if not isinstance(entries, list):
         return ['findings.json needs an "items" list, one entry per follow-up, as the skill says.']
     numbers = {item.number for item in items}
+    held = {item.number for item in items if item.draft.file_only}
     findings = {f.get("id") for f in data.get("findings", []) if isinstance(f, dict)}
     seen: dict[int, int] = {}
     used: set[str] = set()
@@ -140,6 +148,8 @@ def check_items(path: Path, items: list[Item], fix: bool) -> list[str]:
         if verdict == "fix here":
             if not fix:
                 problems.append(f"{where} cannot be fixed here: the passes that fix are spent. File it or skip it.")
+            elif number in held:
+                problems.append(f"{where} cannot be fixed here: {FILE_ONLY} File it or skip it.")
             elif finding not in findings:
                 problems.append(f"{where} is to fix here, so it names its 'finding'; {finding!r} is not in findings.json.")
             else:

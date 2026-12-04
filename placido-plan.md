@@ -2891,3 +2891,14 @@ ran:
   so the scan of #1017 waited for the user. It joins the trust questions placido
   answers yes itself (option B of 2026-10-02): the folders are the ones placido names,
   and the worktree's host paths are the base's until the scan has passed.
+- A review comment placido left out by its own rule is never built while settling the
+  follow-ups (2026-12-04, decided with the user). After its first two passes, placido
+  fixes only blocking and significant comments and drafts a minor one as a follow-up.
+  Settling the follow-ups then judged that draft small and near, built it, and pushed,
+  and the reviewer commented on the new code: in #995 five passes of CodeRabbit's
+  comments took 2 h 44 min after CI was green and changed 3,200 lines of one lint
+  test, every finding minor, and two of those passes were started by follow-ups built
+  that way. Such a draft is now marked `file_only`, and the judge may only file or skip
+  it. Across 121 runs, what the reviews and comments added after the slices was 6% of
+  the slices' lines at the median, and a third of it went into guards that read code,
+  the case `docs/development/guards.md` and the review skill already warn about.

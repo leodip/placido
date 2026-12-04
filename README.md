@@ -94,7 +94,8 @@ is posted, pushed, or merged until you pick it (see
    run settles each one instead of leaving it for you. The reviewer judges it: fixed
    here, when it is small, near what the change touched, and needs no decision,
    migration or new public contract; filed as an issue otherwise; or skipped, when it
-   is done already or an issue covers it. When somebody answers in your place (see
+   is done already or an issue covers it. A review comment left out after the passes
+   that fix them is filed or skipped, never fixed here. When somebody answers in your place (see
    `[questions]`), they confirm the verdicts. The fixer builds the ones to fix here,
    the reviewer verifies them, and placido pushes, files the rest, and marks what
    became of each on the follow-ups comment and in the description. CI and the
@@ -430,6 +431,10 @@ claims, and those ratings decide how far the loop goes:
   reviewer has anything new to comment on and the loop ends;
 - after `max_passes`, comments are still judged and replied to, and whatever holds is
   drafted as a follow-up.
+
+A follow-up drafted by either of the last two rules is filed or skipped when the run
+settles its follow-ups, never fixed there: a fix would be pushed and reviewed, and
+bring the next pass of comments, so the loop would not end.
 
 Every comment gets a reply, including one left for you, which says so.
 Comments on the pull request's conversation, such as a bot's summary, are not answered;

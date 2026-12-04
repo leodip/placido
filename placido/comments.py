@@ -457,7 +457,12 @@ def settle(comments: list[Comment], account: review.Review, pass_: int) -> list[
 
 def left_out(comments: list[Comment], account: review.Review, pass_: int) -> list[dict[str, Any]]:
     """The follow-ups a pass leaves: each finding deferred, or left unjudged by the
-    budget, with the comment it came from when it came from one."""
+    budget, with the comment it came from when it came from one. One the pass left out
+    by its own rule, minor after the passes that fix or past the most, is `file_only`:
+    built while settling the follow-ups, it would be pushed, reviewed again, and bring
+    the next round of comments. In #995 five passes of CodeRabbit's comments took 2 h 44
+    min and changed 3,200 lines of one lint test, every finding minor; two of the passes
+    were started by follow-ups built that way, 1,500 of the lines (decided 2026-12-04)."""
 
     first = Path(account.rounds[0]["folder"]) / "findings.json"
     entries = json.loads(first.read_text(encoding="utf-8")).get("comments", [])
@@ -465,7 +470,7 @@ def left_out(comments: list[Comment], account: review.Review, pass_: int) -> lis
     source = {e["finding"]: urls.get(e["source"], "") for e in entries if e.get("finding")}
     return [
         {"id": f"C{pass_}-{item['id']}", "title": item.get("title"), "description": item.get("description"),
-         "why": item.get("why"), "url": source.get(item["id"], "")}
+         "why": item.get("why"), "url": source.get(item["id"], ""), **({"file_only": True} if item.get("held") else {})}
         for item in account.followups
     ]
 

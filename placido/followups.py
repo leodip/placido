@@ -55,6 +55,7 @@ class Draft:
     source: Path | None = None  # the draft's file, when there is one
     key: str = ""  # the follow-up's id, for one the review or a review comment left
     raised: str = ""  # the URL of the review comment it was raised in, if one was
+    file_only: bool = False  # a review comment left out by placido's own rule: filed or skipped, never built
 
 
 def parse(text: str, source: Path | None = None) -> Draft:
@@ -207,6 +208,7 @@ def all_drafts(run_dir: Path) -> list[Draft]:
                 why=str(item.get("why") or ""),
             )
         draft_.key, draft_.raised = str(item.get("id") or ""), str(item.get("url") or "")
+        draft_.file_only = bool(item.get("file_only"))
         found.append(draft_)
     return found
 

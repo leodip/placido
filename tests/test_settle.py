@@ -116,6 +116,24 @@ class CheckTest(unittest.TestCase):
         ]}
         self.assertTrue(any("the passes that fix are spent" in p for p in self.check(data, fix=False)))
 
+    def test_a_comment_left_out_by_placidos_rule_is_never_built_here(self):
+        items = [settle.Item(1, "C3-R1-1", followups.Draft("t", "b", file_only=True)),
+                 settle.Item(2, "F2", followups.Draft("t", "b"))]
+
+        def check(entries: list[dict], findings: int) -> list[str]:
+            with tempfile.TemporaryDirectory() as tmp:
+                path = Path(tmp) / "findings.json"
+                path.write_text(json.dumps({"findings": [finding(n, "minor") for n in range(1, findings + 1)],
+                                            "items": entries}))
+                return settle.check_items(path, items, True)
+
+        built = check([{"item": 1, "verdict": "fix here", "why": "small", "finding": "R1-1"},
+                       {"item": 2, "verdict": "fix here", "why": "small", "finding": "R1-2"}], 2)
+        self.assertEqual([p for p in built if "cannot be fixed here" in p],
+                         [f"items entry 1 (item 1) cannot be fixed here: {settle.FILE_ONLY} File it or skip it."])
+        self.assertEqual(check([{"item": 1, "verdict": "skip", "why": "a form the tree never writes"},
+                                {"item": 2, "verdict": "fix here", "why": "small", "finding": "R1-1"}], 1), [])
+
 
 class SettleTest(SettleCase):
     def test_a_small_follow_up_is_built_verified_pushed_and_marked_fixed(self):
@@ -286,6 +304,26 @@ class SpentTest(SettleCase):
         self.assertEqual((repo, labels), ("o/tool", []))
         self.assertIn(f"Follow-up of o/r#440, filed by Placido from pull request {PR}.\nLeft out because:", body)
         self.assertIn("> **Filed as [o/tool#461](https://github.com/o/tool/issues/461).**", self.comment())
+
+
+class HeldTest(SettleCase):
+    def test_the_judge_is_told_which_items_it_may_only_file_or_skip(self):
+        # #995: a minor comment left out after the passes that fix review comments was
+        # built here, pushed, and brought the next round of comments, twice.
+        self.run.event("comments.followups", **{"pass": 3}, items=[
+            {"id": "C3-R1-1", "title": "The lint misreads a loop", "description": "what", "why": "It is minor",
+             "url": f"{PR}#discussion_r301", "file_only": True},
+            {"id": "C3-R1-2", "title": "Stale comment", "description": "what", "why": "out of scope", "url": ""},
+        ])
+        self.judged({"item": 1, "verdict": "skip", "why": "a form the tree never writes"},
+                    {"item": 2, "verdict": "file", "why": "a design of its own"})
+        self.settle()
+        self.assertIn("**Verdicts:** fix here, file, or skip.", self.runner.tasks[0])
+        items = (self.run.path / "settle" / "1" / "items.md").read_text()
+        one, two = items.split("## 2. ")
+        self.assertIn(f"- **Verdicts:** file or skip only: {settle.FILE_ONLY}", one)
+        self.assertNotIn("file or skip only", two)
+        self.assertEqual([e["outcome"] for e in self.events("settle.outcome")], ["skipped", "filed"])
 
 
 class OffTest(SettleCase):

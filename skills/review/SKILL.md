@@ -216,7 +216,10 @@ Give each item one verdict:
 
 The maintainer leans to fixing here: between fix here and file, when the five rules
 hold, fix here. When your prompt allows only file or skip, the passes that fix are
-spent: give no fix here.
+spent: give no fix here. The same holds for an item whose entry says **Verdicts:** file
+or skip only: placido left that review comment out by its own rule, and building it
+would be pushed, reviewed again, and bring the next round of comments. Skip it when it
+is not worth an issue of its own.
 
 **Have the verdicts confirmed, when somebody answers for the user.** If your prompt
 ends with a section on an answerer, put one question to it before you write, as that

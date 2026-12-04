@@ -365,7 +365,9 @@ class Loop:
             why = self._leave_out(round_, open_findings)
             if why:
                 self._event("decision", round=round_, decision="leave out", reason=why)
-                account.followups += [{**f, "why": why} for f in open_findings]
+                # held: left out by the loop's own rule, not judged out of scope, so
+                # settling it may file or skip it but never build it (placido/settle.py)
+                account.followups += [{**f, "why": why, "held": True} for f in open_findings]
                 break
 
             fixed = self._fix_round(round_, open_findings, step.path)

@@ -294,6 +294,7 @@ class PassTest(CommentsCase):
         self.assertIn(f"### 2. fix: the limiter counts half moves\n\nLeft out because: the limiter is not part of"
                       f" this change.\n\nRaised in: {PR}#discussion_r103", self.hub.bodies[first])
         self.assertEqual(self.runner.drafts, ["C1-R1-2"])
+        self.assertNotIn("file_only", self.events("comments.followups")[0]["items"][0])  # a deferral may be built
 
         passed = self.events("comments.passed")
         self.assertEqual(len(passed), 1)
@@ -424,6 +425,8 @@ class LimitsTest(CommentsCase):
             " fixes only blocking and significant findings. It is drafted as follow-up 2"), self.hub.replies)
         self.assertEqual(self.runner.drafts, ["C2-R1-1"])
         self.assertEqual(self.runner.fixes, [])
+        # left out by placido's own rule, so settling it files or skips it, never builds it
+        self.assertEqual([i.get("file_only") for i in self.events("comments.followups")[0]["items"]], [True])
 
     def test_serious_findings_earn_passes_up_to_the_most_then_comments_are_judged_and_replied_to(self):
         self.settings = replace(self.settings, review_comments=config.ReviewComments((BOT,), 1, max_passes=2))
