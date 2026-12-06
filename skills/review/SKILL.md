@@ -45,8 +45,15 @@ thing, or build the right thing badly.
 - Each decision and assumption: implemented, and correctly? Quote the decision.
 - Missing or partial behavior, and behavior nobody agreed to (scope creep).
 - Tests at the agreed seams: present for each behavior, asserting independent
-  expected values, able to fail? A behavior with no test that could catch it
-  being wrong is a finding.
+  expected values, able to fail? A behavior callers rely on (its contract, its
+  security, its data) with no test that could catch it being wrong is a finding. A
+  behavior an honest mistake could hardly break, or a gap the agreement or the issue
+  records as accepted, is not.
+- Tests worth their cost: each behavior checked once, at the cheapest tier that can
+  see it break. A new test that repeats at a slower tier what a faster one already
+  checks (name that test), waits on the real clock, asserts wording that is not the
+  contract, or mocks the code under test is a finding: `significant` when it slows
+  every run noticeably, else `minor`. Removing such a test is a fix, not a loss.
 - A benchmark, when the agreement has one: measure it with its command. A number that
   misses the target is a blocking finding, the measurement its evidence.
 
@@ -95,7 +102,7 @@ not worth anyone's time, saying so in one line in `review.md`.
 
 | Severity | Meaning |
 |---|---|
-| `blocking` | Broken now: behavior contrary to the agreement, a missing or failing test at a seam, a security property the change fails to hold, data loss, a benchmark target missed |
+| `blocking` | Broken now: behavior contrary to the agreement, a failing test, no test for behavior callers rely on, a security property the change fails to hold, data loss, a benchmark target missed |
 | `significant` | A real problem not yet broken: fragile design, a likely future bug, an important standards breach |
 | `minor` | Small smells, naming, documentation |
 

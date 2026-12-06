@@ -143,6 +143,18 @@ possible, as high as possible**, preferring seams the project already tests at; 
 ideal number is one. Tests at seams survive refactoring; tests of internals do not.
 Record what each observes and why it was chosen over the alternatives.
 
+**Each behavior is tested once, at the cheapest tier that can see it break.** A
+project's test tiers differ in what they see and what they cost: a unit test runs in
+milliseconds, a browser test can take seconds and a whole suite half an hour. A
+slower tier earns a test only for what the faster ones cannot see, such as the wiring
+they double away, the database, or the browser. Not every behavior needs a test: one
+does when an honest mistake could plausibly break it, and every refusal of input from
+outside does. Coverage is not the goal, and a test that repeats another tier's check
+or restates the code costs every run and protects nothing more. The Testing section
+names, for each behavior the change adds, its tier and why, and the existing test to
+extend where one covers the area already. When the project documents how it chooses
+a tier, follow that.
+
 **Slices** are tracer bullets: each a narrow but complete path through every layer the
 change touches, verifiable on its own, and small enough to build in one fresh session.
 
@@ -219,7 +231,8 @@ Only when the goal is a number: what is measured, in which unit, and why.
 - **<seam>:** what it observes, and why this seam.
 
 ## Testing
-What a good test looks like here, and the existing tests to follow.
+What a good test looks like here, and the existing tests to follow. Each behavior's
+tier and why, and the behaviors left without a test and why.
 
 ## Slices
 1. **<title>** — what it delivers. Blocked by: none. Gates: slice gates only.

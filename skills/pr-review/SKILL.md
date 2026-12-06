@@ -58,7 +58,11 @@ turns CI red, and is a finding.
   edge case, and retry, and each thing the pull request says the code does) and find
   the test at the right seam for each. A behaviour no test checks is a finding
   (`tests`, significant, or blocking when it is what the issue asked for), naming the
-  test that should cover it; one finding can list several. Then prove the tests are real:
+  test that should cover it; one finding can list several. Each behaviour needs one
+  test, at the cheapest tier that can see it break: a test that repeats at a slower tier
+  what a faster one already checks, waits on the real clock, or asserts wording that is
+  not the contract is a finding too (`tests`, minor, or significant when it slows every
+  run noticeably). Then prove the tests are real:
   - **They fail without the fix:** with the production files the pull request changed
     put back to the base and its tests kept, the new tests fail; restore the files
     after. When the tests cannot compile without the fix, say so and lean on mutations.

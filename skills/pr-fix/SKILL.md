@@ -26,11 +26,13 @@ is written.
   finding; no rewrite, no unrelated cleanup. It is still their pull request.
 - **Tests first where a finding is about behaviour:** a test that fails before your fix
   and passes after.
-- **A test for every behaviour your fix adds,** not only the one the finding names:
-  each branch, error path, and retry your code adds, and each thing your answer says
-  it does, such as "the audit records the row read under the lock". A claim no test
-  checks is not done: the review after you looks for the test behind each one, and
-  keeps a finding for each one missing.
+- **A test for every behaviour your fix adds that a caller could see break,** not only
+  the one the finding names: each branch, error path, and retry your code adds, and
+  each thing your answer says it does, such as "the audit records the row read under
+  the lock". A claim no test checks is not done: the review after you looks for the
+  test behind each one, and keeps a finding for each one missing. Each test goes at the
+  cheapest tier that can see it, extending the test that covers the area where one
+  does; a branch no input reaches needs none, and your answer says so.
 - **Everything the project's standards ask beside a change:** regenerated files, docs,
   translations, for what you changed.
 - **Change the paths that run on this machine** (your prompt names them) only when a finding

@@ -41,7 +41,8 @@ Rules:
 - **Fix what the finding says, and only that.** No unrelated refactoring, and no
   changes to what the agreement decided.
 - **Tests first where a finding is about behavior:** a test that fails before the
-  fix and passes after.
+  fix and passes after, at the cheapest tier that can see it, extending the test that
+  covers the area where one does.
 - **Never commit.** Placido runs the gates and commits. Run them yourself with
   `placido gate <gate>` once your fixes are done: placido does not run again a gate
   that passed on exactly the files it would commit.

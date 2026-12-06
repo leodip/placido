@@ -51,11 +51,18 @@ an import error or a typo. Keep that run for your evidence. Otherwise write them
 after the code. Either way:
 
 - **Only at the agreed seams,** through public interfaces, never against internals.
+- **At the tier the agreement names,** once: search the existing tests at every tier
+  first, and extend the one that covers the area (a table row, an assertion) before
+  adding a test. Never repeat at a slower tier what a faster one already checks.
 - **Expected values from an independent source:** a literal from the agreement, a
   worked example. An assertion that recomputes the expected value the way the code
   does passes by construction and proves nothing.
 - **No mocks of the project's own internals;** mock only what crosses a boundary
   you do not own.
+- **Assert the outcome a caller sees:** the status, the error, the stored record, the
+  output. Exact wording only where the text is the contract, and never styling.
+- **Fast:** no sleep and no wait on the real clock; set the time the code reads, or
+  control the deadline. A test whose cases share nothing runs them in parallel.
 
 ## Mutations
 
@@ -73,7 +80,8 @@ slice (conditions, boundaries, error paths, security checks, what the decisions 
 about), each mutation a plausible bug, run with the narrow tests that should catch
 it. **Killed** means a test failed: good. **Survived** means no test noticed: add or
 strengthen a test and mutate again, or say in your evidence why the mutation does not
-change behavior. When your prompt asks for no mutations, skip this.
+change behavior, or why the behavior needs no test (the wording of a log line, a
+branch no input reaches). When your prompt asks for no mutations, skip this.
 
 A slice that changes only prose (a guide, a docs page) has no code of its own to break.
 Mutate the code its sentences describe: for each claim worth checking, break what the
