@@ -2402,7 +2402,7 @@ ran:
   an afternoon's work), needs their decision, a migration or a new public contract, or
   is separate work. What is left out is drafted as a follow-up in the follow-ups
   comment, the user's choice over filing issues directly, so placido still files none
-  and `/leo-placido-followups` settles everything left out in one place. The run never
+  and `/placido-followups` settles everything left out in one place. The run never
   stops to ask at this point: the fixer writes no `Blocked:`, and a comment only the
   user can settle is left unanswered, named in the pull request, and notified.
 - Placido stays generic: it knows GitHub's review threads and reviews, and compares
