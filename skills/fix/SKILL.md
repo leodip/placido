@@ -21,8 +21,9 @@ Exactly one answer for each:
 
 - **fixed:** you changed the code so the finding no longer holds, with a test that
   would catch it coming back where the finding is about behavior.
-- **disputed:** the finding is wrong; say why, with evidence: the agreement's
-  decision, a test run, the code. The reviewer judges disputes in the next round.
+- **disputed:** the finding is wrong, or, for a minor one, not worth its fix; say
+  why, with evidence: the agreement's decision, a test run, the code, the cost. The
+  reviewer judges disputes in the next round.
 - **deferred:** out of this change's scope (the agreement excluded it, or it is
   separate work), and not blocking. Say why it is out of scope; "too much work" is
   not a reason, since the user wants in-scope work done in this change. It becomes a
@@ -32,6 +33,24 @@ Exactly one answer for each:
   a new public contract, or more than about an afternoon.
 - **escalated:** only the user can settle it, and they chose to leave it for the
   pull request (see "Asking the user" below).
+
+**Agreeing is not the job.** A reviewer can be wrong, and a review bot often is: a
+finding can be plausible and still not hold, or hold and not be worth the code. Every
+finding you build is code someone reviews, keeps and runs from then on. Two checks come
+before any fix:
+
+- **Confirm it first.** Where a finding is about behavior, write the test it implies
+  and see it fail on the code as it is: that is the proof the finding holds. When you
+  cannot make it fail, the finding does not hold as stated: answer **disputed**, with
+  the test you wrote and what it showed, and leave the code as it was.
+- **Keep the fix in proportion.** A minor finding gets a small fix. When its fix would
+  change more than about 30 lines, tests included, do not build it: answer
+  **disputed**, saying the fix costs more than it guards, with the size you estimate
+  and what it would guard.
+
+Neither holds for a blocking or significant security finding, which is fixed or
+escalated (below); when you cannot make its test fail, fix it with the case the
+reviewer gave, or escalate it saying so.
 
 Rules:
 
@@ -95,7 +114,9 @@ these differences:
   make (say which, with the options), needs a migration or a new public contract (an
   API field, a setting, a default a deployer would notice), or is separate work. Then
   defer it, saying which of these it is: it becomes a follow-up the maintainer
-  settles. The maintainer prefers things done in this pull request.
+  settles. The maintainer prefers things done in this pull request. The two checks
+  above come first: a comment judged valid can still fail to reproduce, or cost more
+  than it guards, and the dispute's note is then the reply.
 - **Do not ask the user.** The run is past asking: write no `Blocked:` result. A
   blocking finding you can neither fix nor dispute is escalated, and the maintainer
   is told.

@@ -25,7 +25,8 @@ The first `[followups] passes` passes may fix; a later one only files or skips, 
 the passes end. A review comment that answering them left out by placido's own rule,
 minor after the passes that fix or past the most, is filed or skipped, never built
 here: a build would be pushed and reviewed, and bring the next round of comments, so
-the rule would end nothing (#995, decided with the user 2026-12-04).
+the rule would end nothing (#995, decided with the user 2026-12-04). And once the
+change has outgrown its limit (placido/growth.py), a pass only files or skips too.
 
 An issue is filed in the run's own repository. A follow-up that belongs to another
 one (a defect in a tool, say) is filed there only when the project names it in
@@ -41,7 +42,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Any, Callable
 
-from placido import alerts, comments, config, followups, github, implement, issues, review, runlog, status
+from placido import alerts, comments, config, followups, github, growth, implement, issues, review, runlog, status
 
 NOTES = Path(".placido") / "notes" / "followups.md"
 FAILED = "followups-failed"  # deliver's outcome when settling the follow-ups failed
@@ -110,7 +111,7 @@ def write(folder: Path, items: list[Item], pr: str, pass_: int) -> Path:
 # ---- the loop on them -------------------------------------------------------------------
 
 
-def check_items(path: Path, items: list[Item], fix: bool) -> list[str]:
+def check_items(path: Path, items: list[Item], fix: bool, closed: str = "") -> list[str]:
     """Problems with round 1's `items` list: every follow-up judged once, each one to
     fix here naming its finding, and every finding coming from one."""
 
@@ -147,7 +148,8 @@ def check_items(path: Path, items: list[Item], fix: bool) -> list[str]:
             problems.append(f"{where} needs a non-empty 'why'.")
         if verdict == "fix here":
             if not fix:
-                problems.append(f"{where} cannot be fixed here: the passes that fix are spent. File it or skip it.")
+                problems.append(f"{where} cannot be fixed here: {closed or 'the passes that fix are spent'}."
+                                " File it or skip it.")
             elif number in held:
                 problems.append(f"{where} cannot be fixed here: {FILE_ONLY} File it or skip it.")
             elif finding not in findings:
@@ -169,13 +171,14 @@ def check_items(path: Path, items: list[Item], fix: bool) -> list[str]:
 
 def first_prompt(
     run_dir: Path, worktree: Path, folder: Path, items_md: Path, items: list[Item], pr: str, budget: int,
-    fix: bool, settings: config.Config,
+    fix: bool, settings: config.Config, closed: str = "",
 ) -> str:
-    """Round 1's prompt: judge each follow-up, rather than review the change afresh."""
+    """Round 1's prompt: judge each follow-up, rather than review the change afresh.
+    closed says why no follow-up may be fixed here, when that is not the passes."""
 
     notes = worktree / NOTES
     rules = settings.followups
-    allowed = ("fix here, file, or skip" if fix else
+    allowed = ("fix here, file, or skip" if fix else f"file or skip only. {closed}" if closed else
                f"file or skip only. Placido fixes follow-ups on a pull request in {rules.passes} "
                f"pass{'es' if rules.passes != 1 else ''} at most, and they are spent")
     lines = [
@@ -208,7 +211,9 @@ class Loop(review.Loop):
     PREFIX = "settle"
     ASK = False
 
-    def __init__(self, ctx: Any, pass_: int, folder: Path, items: list[Item], pr: str, fix: bool) -> None:
+    def __init__(
+        self, ctx: Any, pass_: int, folder: Path, items: list[Item], pr: str, fix: bool, closed: str = "",
+    ) -> None:
         settings = ctx.settings
         super().__init__(
             ctx.run, ctx.runner, ctx.herdr, settings, settings.roles["review"].agent,
@@ -216,6 +221,7 @@ class Loop(review.Loop):
         )
         self.STEPS = f"settle-{pass_}-"
         self.pass_, self.folder, self.items, self.pr, self.fix = pass_, folder, items, pr, fix
+        self.closed = closed  # why no follow-up may be fixed here, when that is not the passes
 
     def _budget(self) -> int:
         return self.settings.final_rounds + 1
@@ -238,7 +244,7 @@ class Loop(review.Loop):
     def _check_findings(self, result: Path, round_: int, earlier: list[str]) -> list[str]:
         problems = super()._check_findings(result, round_, earlier)
         if round_ == 1 and not problems:
-            problems = check_items(result.parent / "findings.json", self.items, self.fix)
+            problems = check_items(result.parent / "findings.json", self.items, self.fix, self.closed)
         return problems
 
     def _about(self) -> str:
@@ -259,7 +265,7 @@ class Loop(review.Loop):
         if round_ == 1:
             return first_prompt(
                 self.run.path, self.worktree, folder, self.folder / "items.md", self.items, self.pr, budget,
-                self.fix, self.settings,
+                self.fix, self.settings, self.closed,
             )
         return (super()._reviewer_task(folder, round_, budget, fix_commits, resolutions, earlier, handover)
                 + self._about() + review.measure_built(self.run.path, fix_commits, handover))
@@ -483,7 +489,11 @@ def settle(
             write(folder, items, pr, pass_)
             _put_aside(ctx, pass_)
             status.show(run.path, status.text(status.WORKING, f"settling the follow-ups, pass {pass_}"))
-            account = Loop(ctx, pass_, folder, items, pr, fix=pass_ <= rules.passes)()
+            counts = growth.over(run.path, ctx.worktree, ctx.settings)
+            closed = growth.reason(counts, ctx.settings) if counts else ""
+            if counts:
+                growth.tell(run, counts, "follow-ups", lambda title, body: alerts.notify(run, ctx.herdr, title, body))
+            account = Loop(ctx, pass_, folder, items, pr, fix=pass_ <= rules.passes and not counts, closed=closed)()
             if account.outcome == "failed" or not account.rounds:
                 run.event("settle.pass_failed", **{"pass": pass_})
                 return FAILED

@@ -78,8 +78,9 @@ is posted, pushed, or merged until you pick it (see
 7. **Review comments.** When the project names reviewers for placido to answer, such
    as a review bot, placido reads what they left once CI concludes, green or red: each thread one of
    them started that nobody has answered, and the text of their reviews, which may hold
-   comments GitHub could not attach to a line. The reviewer judges each comment, which
-   becomes a finding or is not valid; the fixer fixes, disputes, or defers each finding,
+   comments GitHub could not attach to a line. The `comments` role judges each one by
+   whether it is true, applies here, and is worth the code it asks for: it becomes a
+   finding, or is not valid, or is not worth it; the fixer fixes, disputes, or defers each finding,
    fixing in this pull request whatever is not big and needs no decision of yours; and
    the reviewer verifies, as in the review. Placido commits, pushes, and replies on
    every comment, each in its own words when one finding answers several: fixed in a commit, not changed and why, left out and drafted as a
@@ -309,6 +310,7 @@ Each role has an agent, model, and effort, and a fallback chain:
 | `implement` | claude, Opus, high |
 | `review` | agy, Gemini 4 Neon, high |
 | `fix` | as `implement` |
+| `comments` (judges the review comments on the pull request) | as `review` |
 | `retro` | claude, Opus, high (it reads whole runs, so not Fable like `spec`) |
 | `scan` (`placido pr`, confined) | claude, Opus, high |
 | `judge` (`placido pr`) | claude, Opus, high |
@@ -350,7 +352,8 @@ A choice is yours, not the project's: it is kept in `roles.toml` beside your own
 settings (`~/.config/placido/roles.toml`), holds for every project, and lasts until you
 reset it. It goes over the project's `[roles]`, and a command's own `--agent`,
 `--model` or `--effort` still goes over both for that one command. `fix` follows
-`implement`, and `decide` follows `judge`, unless the project or you name them. A
+`implement`, `comments` follows `review`, and `decide` follows `judge`, unless the
+project or you name them. A
 change applies from the next placido command: a run that is already building keeps
 what it started with until it is resumed.
 
@@ -363,6 +366,8 @@ mutations  = 2         # deliberate breakages each slice's tests must catch; 0 t
 
 [review]
 final_rounds = 3       # review rounds; each one after the first must be earned
+growth_limit = 50      # percent of the slices' lines the later fixes may change; 0 turns it off
+growth_floor = 300     # lines the later fixes may always change
 
 [limits]
 stage_attempts = 3     # failed attempts at a slice before the run stops
@@ -435,6 +440,14 @@ claims, and those ratings decide how far the loop goes:
 A follow-up drafted by either of the last two rules is filed or skipped when the run
 settles its follow-ups, never fixed there: a fix would be pushed and reviewed, and
 bring the next pass of comments, so the loop would not end.
+
+Caps on rounds and passes do not cap what each one builds, so the change's growth is
+capped too. Placido counts the lines the fixes made after the slices changed (the
+review's, the review comments', the follow-ups built; not CI's fixes or merges of the
+base) against what the slices changed. Past `[review] growth_limit` percent of it, and
+past `growth_floor` lines, it builds only blocking findings and serious security ones:
+the rest are left out as follow-ups to file or skip, follow-ups are filed rather than
+built, and you are told once.
 
 Every comment gets a reply, including one left for you, which says so.
 Comments on the pull request's conversation, such as a bot's summary, are not answered;

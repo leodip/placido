@@ -7,7 +7,9 @@ again. Any change counts, tests included: on Goiabada #463 the change under revi
 was test code, and a rewrite fixing a significant finding went unverified because
 it touched only a `_test.go` file (decided 2026-10-02). What the
 budget leaves open goes to the user (blocking findings, unresolved disputes) or to
-follow-ups (significant and minor ones).
+follow-ups (significant and minor ones). And once the fixes since the slices have
+outgrown their limit (placido/growth.py), only blocking and serious security findings
+are built; the rest are left out as follow-ups to file or skip.
 """
 
 from __future__ import annotations
@@ -18,7 +20,7 @@ from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any
 
-from placido import alerts, config, decisions, fallback, implement, runlog, spec
+from placido import alerts, config, decisions, fallback, growth, implement, runlog, spec
 from placido.herdr import Herdr, HerdrError
 from placido.step import Step
 
@@ -277,6 +279,7 @@ class Loop:
     answers earn another round."""
 
     PREFIX = "review"  # of the loop's events, and of its step names when STEPS is empty
+    ROLE = "review"  # whose agent and fallbacks review and verify
     STEPS = ""  # put before each step's name, as in `<STEPS>review-2`
     ASK = True  # whether the fixer may stop to ask the user
 
@@ -313,7 +316,7 @@ class Loop:
         # until the review ends, since the same change would likely be refused again.
         starts = lambda event: event.get("event") == f"{self.PREFIX}.start"  # noqa: E731
         self.reviewers = fallback.Chain(
-            self.run, "review", fallback.entries(self.settings, "review", self.reviewer), self._notify, starts,
+            self.run, self.ROLE, fallback.entries(self.settings, self.ROLE, self.reviewer), self._notify, starts,
         )
         self.fixers = fallback.Chain(
             self.run, "fix", fallback.entries(self.settings, "fix", self.fixer), self._notify, starts,
@@ -368,6 +371,9 @@ class Loop:
                 # held: left out by the loop's own rule, not judged out of scope, so
                 # settling it may file or skip it but never build it (placido/settle.py)
                 account.followups += [{**f, "why": why, "held": True} for f in open_findings]
+                break
+            open_findings = self._within_growth(round_, open_findings, account)
+            if not open_findings:
                 break
 
             fixed = self._fix_round(round_, open_findings, step.path)
@@ -485,6 +491,24 @@ class Loop:
 
         return ""
 
+    def _within_growth(
+        self, round_: int, open_findings: list[dict[str, Any]], account: Review,
+    ) -> list[dict[str, Any]]:
+        """The open findings to build: all of them, until the change has outgrown its limit
+        (placido/growth.py); then only the blocking and serious security ones, and the rest
+        are left out as follow-ups, held: filed or skipped, never built."""
+
+        counts = growth.over(self.run.path, self.worktree, self.settings)
+        held = [f for f in open_findings if not growth.must_build(f)] if counts else []
+        if not held:
+            return open_findings
+        growth.tell(self.run, counts, self.PREFIX, self._notify)
+        self._event("decision", round=round_, decision="leave out", reason="the change outgrew its limit",
+                    findings=[f["id"] for f in held], **counts)
+        why = growth.reason(counts, self.settings)
+        account.followups += [{**f, "why": why, "held": True} for f in held]
+        return [f for f in open_findings if growth.must_build(f)]
+
     def _check_findings(self, result: Path, round_: int, earlier: list[str]) -> list[str]:
         return check_findings(result.parent / "findings.json", round_, earlier if round_ > 1 else [])
 
@@ -525,10 +549,10 @@ class Loop:
         folder = self._next_folder(name)
         if round_ == 1 or not agent:
             return self.runner(
-                "review", self.reviewer, task(folder), name=name, check=check, keep_open=True
+                self.ROLE, self.reviewer, task(folder), name=name, check=check, keep_open=True
             )
         return self.runner.resume(
-            "review", self.reviewer.agent, agent, pane, task(folder), name=name, check=check,
+            self.ROLE, self.reviewer.agent, agent, pane, task(folder), name=name, check=check,
             keep_open=True,
         )
 
@@ -602,6 +626,18 @@ class Loop:
         from placido.step import next_step_number
 
         return self.run.path / "steps" / f"{next_step_number(self.run):02d}-{name}"
+
+
+def followup_items(account: Review) -> list[dict[str, Any]]:
+    """The review's follow-ups, as its event records them for drafting. One the loop left
+    out by its own rule, the growth limit, is `file_only`: built while settling the
+    follow-ups, it would grow the change the limit stopped."""
+
+    return [
+        {**{key: item.get(key) for key in ("id", "title", "description", "why")},
+         **({"file_only": True} if item.get("held") else {})}
+        for item in account.followups
+    ]
 
 
 def _no_mutations(settings: config.Config) -> config.Config:

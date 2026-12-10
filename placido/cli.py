@@ -461,9 +461,7 @@ def _review(ctx: driver.Context, reviewer: config.AgentSpec) -> int:
         "review.done", outcome=account.outcome, rounds=len(account.rounds),
         escalated=len(account.escalated), followups=len(account.followups),
     )
-    ctx.run.event("review.followups", items=[
-        {key: item.get(key) for key in ("id", "title", "description", "why")} for item in account.followups
-    ])
+    ctx.run.event("review.followups", items=review.followup_items(account))
     print("\n" + review.summary(account, ctx.run.path))
     if account.outcome not in ("passed", "escalated"):
         driver.show(ctx, status.STOPPED, "review failed")

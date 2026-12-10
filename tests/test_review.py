@@ -20,6 +20,9 @@ def finding(n: int, severity: str, round_: int = 1, security: bool = False, axis
     }
 
 
+REVIEWERS = ("review", "comments")  # the roles that review: the change's reviewer, and the comments' judge
+
+
 class FakeRunner:
     """Plays the reviewer and the fixer from a script of rounds."""
 
@@ -45,7 +48,7 @@ class FakeRunner:
         failed = self._failed(folder, role)
         if failed:
             return failed
-        if role == "review":
+        if role in REVIEWERS:
             return self._review(folder, check)
         return self._fix(folder, check)
 
@@ -61,7 +64,7 @@ class FakeRunner:
             return None
         if role == "fix":
             (self.worktree / "greet.py").write_text("half a fix\n")
-        agent = ("review-w1-p2", "w1:p2") if role == "review" else ("", "")
+        agent = ("review-w1-p2", "w1:p2") if role in REVIEWERS else ("", "")
         return StepResult(kind, folder, *agent, Failure(kind, f"a {kind} message"))
 
     def close_agent(self, agent, pane, folder, kind):

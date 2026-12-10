@@ -4,9 +4,12 @@ Once CI concludes on the pull request, green or red, placido reads what the
 project's `[review_comments] accounts` left on it that nobody has answered: each
 review thread one of them started, and the text of each review of theirs, which may
 hold comments GitHub could not attach to a line. The review loop (placido/review.py)
-then runs on them as a stage of its own. The reviewer judges each comment, which becomes a finding
-or is not valid; the fixer fixes, disputes, or defers each finding; and the reviewer,
-resumed, verifies the answers, in rounds. Placido commits, pushes, replies on each
+then runs on them as a stage of its own. The reviewer judges each comment, which becomes a finding,
+is not valid, or is not worth it; the fixer fixes, disputes, or defers each finding; and the
+reviewer, resumed, verifies the answers, in rounds. The reviewer here is the `comments` role,
+which follows `review` unless set (decided with the user 2026-12-10: a review bot's comments
+are weighed for whether they are true, apply, and are worth the code, and by a model other than
+one that finds plausible problems itself, if the user chooses). Placido commits, pushes, replies on each
 thread (fixed in a commit, not changed and why, left out as a follow-up, or left for
 the user), and waits for CI again, on which the reviewers may comment again.
 
@@ -78,6 +81,7 @@ class Answer:
     commit: str = ""
     finding: str = ""
     key: str = ""  # the follow-up's id, when it was left out
+    verdict: str = ""  # round 1's, when it gave a reply rather than a finding: not valid, or not worth it
 
 
 def login(name: str) -> str:
@@ -173,9 +177,12 @@ def load(folder: Path) -> list[Comment]:
 # ---- the loop on them -------------------------------------------------------------------
 
 
+REPLY_VERDICTS = ("not valid", "not worth it")
+
+
 def check_comments(path: Path, comments: list[Comment]) -> list[str]:
-    """Problems with round 1's `comments` list: every thread judged once, as a finding
-    or not valid, and every finding coming from a comment."""
+    """Problems with round 1's `comments` list: every thread judged once, as a finding,
+    not valid, or not worth it, and every finding coming from a comment."""
 
     data, error = review._load(path)
     if error:
@@ -212,6 +219,9 @@ def check_comments(path: Path, comments: list[Comment]) -> list[str]:
             used.add(finding)
         elif not isinstance(reply, str) or not reply.strip():
             problems.append(f"{where} needs a non-empty 'reply'.")
+        verdict = entry.get("verdict")
+        if verdict is not None and (finding is not None or verdict not in REPLY_VERDICTS):
+            problems.append(f"{where}: 'verdict' goes with a reply only, as {' or '.join(REPLY_VERDICTS)}.")
     for comment in comments:
         if comment.thread and threads.get(comment.source, 0) != 1:
             problems.append(f"thread {comment.source} needs exactly one entry, not {threads.get(comment.source, 0)}.")
@@ -291,6 +301,7 @@ class Loop(review.Loop):
     and the fixer never stops to ask, as the run is past the point of asking."""
 
     PREFIX = "comments"
+    ROLE = "comments"
     ASK = False
 
     def __init__(
@@ -298,7 +309,7 @@ class Loop(review.Loop):
     ) -> None:
         settings = ctx.settings
         super().__init__(
-            ctx.run, ctx.runner, ctx.herdr, settings, settings.roles["review"].agent,
+            ctx.run, ctx.runner, ctx.herdr, settings, settings.roles["comments"].agent,
             settings.roles["fix"].agent, ctx.worktree, ctx.env,
         )
         self.STEPS = f"comments-{pass_}-"
@@ -446,7 +457,8 @@ def settle(comments: list[Comment], account: review.Review, pass_: int) -> list[
         common = dict(source=comment.source, comment=comment.id, url=comment.url, author=comment.author,
                       title=str(entry["title"]).strip())
         if entry.get("reply") is not None:
-            answers.append(Answer(**common, outcome="not-changed", text=str(entry["reply"]).strip()))
+            answers.append(Answer(**common, outcome="not-changed", text=str(entry["reply"]).strip(),
+                                  verdict=str(entry.get("verdict") or "not valid")))
             continue
         outcome, text, commit = _ends(entry["finding"], account, comment.source)
         key = f"C{pass_}-{entry['finding']}" if outcome == "follow-up" else ""
@@ -591,7 +603,8 @@ def answer(
         run.event("comments.read", **{"pass": pass_}, threads=[c.id for c in comments if c.thread],
                   reviews=[c.id for c in comments if not c.thread])
         counts = {kind: sum(1 for a in answers if a.outcome == kind) for kind in OUTCOMES}
-        run.event("comments.passed", **{"pass": pass_}, **counts)
+        worth = sum(1 for a in answers if a.verdict == "not worth it")  # of the not-changed, for the measure
+        run.event("comments.passed", **{"pass": pass_}, **counts, **{"not-worth-it": worth})
         write_account(run.path)
         left = [a for a in answers if a.outcome == "left"]
         if left:

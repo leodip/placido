@@ -16,7 +16,7 @@ from typing import Any
 AGENTS = ("claude", "codex", "agy", "pi")
 EFFORTS = ("low", "medium", "high", "xhigh", "max")
 TIERS = ("fast", "default")
-ROLES = ("spec", "vet", "implement", "review", "fix", "retro", "scan", "judge", "decide")
+ROLES = ("spec", "vet", "implement", "review", "fix", "comments", "retro", "scan", "judge", "decide")
 
 DEFAULT_MODELS = {"claude": "opus", "codex": "gpt-6.2-sol", "agy": "gemini-4-neon", "pi": "deepseek/deepseek-v4.1-flash"}
 
@@ -40,6 +40,11 @@ DEFAULTS: dict[str, Any] = {
         "vet": {"agent": "agy", "model": "gemini-4-neon", "effort": "high"},
         "implement": {"agent": "claude", "model": "opus", "effort": "high"},
         "review": {"agent": "agy", "model": "gemini-4-neon", "effort": "high"},
+        # `fix` follows `implement`. `comments`, which judges the comments other reviewers
+        # leave on the pull request and verifies their fixes, follows `review` unless set,
+        # so a user can have a model other than their reviewer weigh a review bot's claims:
+        # a reviewer that finds plausible problems agrees with a bot that does (decided
+        # 2026-12-10).
         # A retro reads whole runs, several with --last, so it spends far more than an
         # interview: on Opus rather than following `spec` onto Fable (2026-11-20).
         "retro": {"agent": "claude", "model": "opus", "effort": "high"},
@@ -58,7 +63,12 @@ DEFAULTS: dict[str, Any] = {
         {"agent": "pi", "model": "deepseek/deepseek-v4.1-flash", "effort": "xhigh"},
     ],
     "implement": {"test_first": True, "mutations": 2},
-    "review": {"plan_rounds": 0, "final_rounds": 3},
+    # Once the fixes made after the slices (the review's, the review comments', the
+    # follow-ups built) have changed more lines than `growth_limit` percent of what the
+    # slices changed, and more than `growth_floor`, placido builds only blocking findings
+    # and serious security ones; 0 turns the limit off (placido/growth.py, decided with
+    # the user 2026-12-10).
+    "review": {"plan_rounds": 0, "final_rounds": 3, "growth_limit": 50, "growth_floor": 300},
     "limits": {"stage_attempts": 3, "quota_wait": "2h", "ci_wait": "1h"},
     # The comments other reviewers, such as a review bot, leave on the run's pull request:
     # the accounts whose comments placido answers once CI concludes (none: it answers
@@ -243,6 +253,8 @@ class Config:
     followups: Followups = Followups()
     fix_gates: tuple[str, ...] | None = None  # gates a fix is checked with; None: the slice gates
     slice_extra: tuple[str, ...] | None = None  # gates a slice may add to the slice gates; None: any command
+    growth_limit: int = 50  # percent of the slices' lines the later fixes may change before only blocking ones are built
+    growth_floor: int = 300  # lines the later fixes may always change
 
 
 def _duration_setting(limits: dict[str, Any], key: str) -> int:
@@ -319,8 +331,9 @@ ROLE_NOTES = {
     "spec": "the interview that settles the agreement",
     "vet": "checks the agreement before it is sealed",
     "implement": "builds each slice",
-    "review": "reviews the change, and judges review comments and follow-ups",
+    "review": "reviews the change, and judges the follow-ups",
     "fix": "fixes findings, failing gates and CI, and merge conflicts",
+    "comments": "judges the review comments on the pull request, and verifies their fixes",
     "retro": "looks back on a run",
     "scan": "placido pr: reads a contributor's pull request for danger",
     "judge": "placido pr: weighs the reviewers' findings",
@@ -389,7 +402,7 @@ def models(path: Path | None) -> list[dict[str, Any]]:
     named: dict[str, Any] = {}
     if path is not None:
         named = tomllib.loads(path.read_text(encoding="utf-8")).get("roles", {})
-    follows = {"fix": "implement", "decide": "judge"}
+    follows = {"fix": "implement", "comments": "review", "decide": "judge"}
     found = []
     for number, name in enumerate(ROLES, 1):
         spec = resolved.roles[name].agent
@@ -670,6 +683,9 @@ def _resolve(data: dict[str, Any], source: Path | None, mine: dict[str, dict[str
         if name == "fix":  # fixing review findings uses the implementer's settings by default
             implementer = roles["implement"]
             base, chain = vars(implementer.agent), implementer.fallback
+        if name == "comments":  # judging the review comments: the reviewer's settings by default
+            reviewer = roles["review"]
+            base, chain = vars(reviewer.agent), reviewer.fallback
         if name == "decide":  # taking the user through the judge's open questions
             judge = roles["judge"]
             base, chain = vars(judge.agent), judge.fallback
@@ -691,6 +707,8 @@ def _resolve(data: dict[str, Any], source: Path | None, mine: dict[str, dict[str
         mutations=_typed(implement, "mutations", 2, "implement"),
         plan_rounds=_typed(review, "plan_rounds", 0, "review"),
         final_rounds=_typed(review, "final_rounds", 3, "review"),
+        growth_limit=_typed(review, "growth_limit", 50, "review"),
+        growth_floor=_typed(review, "growth_floor", 300, "review"),
         stage_attempts=_typed(limits, "stage_attempts", 3, "limits"),
         quota_wait=quota_seconds,
         ci_wait=ci_seconds,
@@ -772,6 +790,8 @@ def describe(config: Config, start: Path) -> str:
         "implement.mutations": config.mutations,
         "review.plan_rounds": config.plan_rounds,
         "review.final_rounds": config.final_rounds,
+        "review.growth_limit": f"{config.growth_limit}%" if config.growth_limit else "off",
+        "review.growth_floor": config.growth_floor,
         "limits.stage_attempts": config.stage_attempts,
         "limits.quota_wait": format_duration(config.quota_wait),
         "limits.ci_wait": format_duration(config.ci_wait),
