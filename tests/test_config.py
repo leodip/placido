@@ -477,6 +477,14 @@ class UserModelsTest(unittest.TestCase):
         with self.assertRaisesRegex(config.ConfigError, "roles.toml"):
             config.load(self.project)
 
+    def test_a_role_this_placido_does_not_know_is_passed_over_and_kept(self):
+        # #1116: a newer placido added a role while an older one was still running.
+        config.user_roles_path().write_text('[later]\nagent = "claude"\n\n[implement]\neffort = "medium"\n')
+        self.assertEqual(config.load(self.project).roles["implement"].agent.effort, "medium")
+        config.set_model(self.project, "spec", None, None, "max")
+        self.assertIn('[later]\nagent = "claude"', config.user_roles_path().read_text())
+        self.assertEqual(config.user_roles(), {"spec": {"effort": "max"}, "implement": {"effort": "medium"}})
+
     def test_the_command_lists_sets_and_resets(self):
         def models(*argv: str) -> tuple[int, str]:
             out = io.StringIO()

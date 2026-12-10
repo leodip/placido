@@ -347,18 +347,26 @@ def user_roles_path() -> Path:
     return user_config_path().with_name("roles.toml")
 
 
-def user_roles(path: Path | None = None) -> dict[str, dict[str, str]]:
-    """The user's own agent, model and effort, by role: only what they chose."""
-
-    path = path or user_roles_path()
+def _user_roles_file(path: Path) -> dict[str, Any]:
     if not path.is_file():
         return {}
     try:
-        data = tomllib.loads(path.read_text(encoding="utf-8"))
+        return tomllib.loads(path.read_text(encoding="utf-8"))
     except (OSError, tomllib.TOMLDecodeError) as error:
         raise ConfigError(f"{path}: {error}") from None
+
+
+def user_roles(path: Path | None = None) -> dict[str, dict[str, str]]:
+    """The user's own agent, model and effort, by role: only what they chose.
+
+    A role this placido does not know is passed over, not refused: the file is shared by
+    every placido on the machine, and a newer one may have added a role. Goiabada #1116's
+    interview, started before `comments` was added, sealed its agreement and then could
+    not start its run, as the file it read again held `[comments]` (2026-12-10)."""
+
+    path = path or user_roles_path()
+    data = {name: entry for name, entry in _user_roles_file(path).items() if name in ROLES}
     try:
-        _only(data, ROLES, "roles")
         for name, entry in data.items():
             if not isinstance(entry, dict):
                 raise ConfigError(f"{name}: must be a table")
@@ -378,10 +386,11 @@ def save_user_roles(mine: dict[str, dict[str, str]], path: Path | None = None) -
     """Write the user's own choices, in the roles' order; the file."""
 
     path = path or user_roles_path()
+    newer = {name: entry for name, entry in _user_roles_file(path).items()
+             if name not in ROLES and isinstance(entry, dict)}  # a newer placido's roles stay
     lines = ["# Your own agent, model and effort for a role, over each project's config.",
              "# Written by `placido models set`; `placido models reset <role>` takes one out.", ""]
-    for name in ROLES:
-        entry = mine.get(name)
+    for name, entry in [*((name, mine.get(name)) for name in ROLES), *newer.items()]:
         if not entry:
             continue
         lines.append(f"[{name}]")
