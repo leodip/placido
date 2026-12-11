@@ -68,10 +68,12 @@ class FakeRunner:
 class FakeHerdr:
     def __init__(self) -> None:
         self.notes: list[str] = []
+        self.bodies: list[str] = []
         self.statuses: list[str] = []  # each status placido kept for the run, recorded by DriverTestCase
 
     def notify(self, title, body, sound="none"):
         self.notes.append(title)
+        self.bodies.append(body)
 
 
 class DriverTestCase(unittest.TestCase):
@@ -363,12 +365,59 @@ class DeliverMailTest(DriverTestCase):
 
         self.run.event("pr.opened", url="https://github.com/o/r/pull/9")
         mailed: list[str] = []
+        self.mailed_bodies: list[str] = []
         with mock.patch.object(cli.checks, "last_gates", return_value=last), \
                 mock.patch.object(cli.followups, "draft"), mock.patch.object(cli.github, "deliver", return_value=ci), \
-                mock.patch.object(alerts, "email", lambda run, title, body, **kwargs: mailed.append(title)), \
+                mock.patch.object(alerts, "email", lambda run, title, body, **kwargs:
+                                  mailed.append(title) or self.mailed_bodies.append(body)), \
                 mock.patch("sys.stdout"), mock.patch("sys.stderr"):
             cli._deliver(self.ctx, "passed")
         return mailed
+
+    def unchanged(self, what: str, why: str, commit: str = "") -> None:
+        """A fixer that changed nothing on what failed, and why, on commit (else HEAD)."""
+
+        commit = commit or sh(self.repo, "git", "rev-parse", "HEAD")[:12]
+        self.run.event("checks.unchanged", what=what, why=why, label="x-1", commit=commit)
+
+    def test_red_ci_tells_why_when_the_fixer_found_the_cause_outside_the_change(self):
+        why = "govulncheck fails on Go advisories published today, and main fails them too."
+        self.unchanged("the CI checks", why)
+        self.assertEqual(self.delivered("passed", "red"), ["CI is red"])
+        self.assertEqual(self.mailed_bodies, [f"https://github.com/o/r/pull/9. Nothing in this change causes it: {why}"
+                                              " Run placido run again once that is sorted."])
+        self.assertEqual(self.runner.herdr.statuses[-1], "stopped · CI red on the pull request, from outside the change")
+
+    def test_a_reason_given_on_code_since_changed_is_not_told(self):
+        self.unchanged("the CI checks", "An outage that is over.", commit="0123456789ab")
+        self.unchanged("the last gates", "Nothing to do with the first CI run")  # another check's reason
+        self.delivered("passed", "red")
+        self.assertEqual(self.mailed_bodies, ["https://github.com/o/r/pull/9; run placido run again to retry"])
+        self.assertEqual(self.runner.herdr.statuses[-1], "stopped · CI red on the pull request")
+
+    def test_last_gates_that_fail_from_outside_the_change_say_why(self):
+        self.unchanged("the last gates", "The e2e host was down")
+        self.assertEqual(self.delivered("failed"), [])
+        self.assertIn("https://github.com/o/r/pull/9 · CI green. Nothing in this change causes it: The e2e host was"
+                      " down.", self.runner.herdr.bodies)
+
+    def test_final_gates_that_fail_from_outside_the_change_say_why(self):
+        from types import SimpleNamespace
+
+        from placido import alerts, cli
+
+        why = "The Docker daemon is not running, so no gate could start its stack."
+        self.unchanged("the final gates", why)
+        mailed: list[tuple[str, str]] = []
+        with mock.patch.object(cli, "_slice_context", return_value=(self.ctx, SLICES[:1])), \
+                mock.patch.object(cli.driver, "drive", return_value="done"), \
+                mock.patch.object(cli.checks, "final_gates", return_value="failed"), \
+                mock.patch.object(alerts, "email", lambda run, title, body, **kwargs: mailed.append((title, body))), \
+                mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+            self.assertEqual(cli.cmd_run(SimpleNamespace()), 1)
+        self.assertEqual(mailed, [("the final gates fail",
+                                   f"Nothing in this change causes it: {why} See {self.run.path / 'final-gates'}.")])
+        self.assertEqual(self.runner.herdr.statuses[-1], "stopped · final gates fail, from outside the change")
 
     def test_a_pull_request_ready_is_not_emailed(self):
         self.assertEqual(self.delivered("passed"), [])

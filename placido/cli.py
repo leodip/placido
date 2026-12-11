@@ -398,10 +398,17 @@ def cmd_run(args: argparse.Namespace) -> int:
                 summary.write(ctx.run.path, stopped=outcome)
                 return 1
             if checks.final_gates(ctx, ctx.settings.roles["fix"].agent) == "failed":
-                driver.show_stopped(ctx, "final-gates")
-                driver.notify(ctx, "the final gates fail", f"see {ctx.run.path / 'final-gates'}", mail=True)
+                cause = _outside(ctx, "the final gates")
+                if cause:
+                    driver.show(ctx, status.STOPPED, "final gates fail, from outside the change")
+                else:
+                    driver.show_stopped(ctx, "final-gates")
+                folder = ctx.run.path / "final-gates"
+                driver.notify(ctx, "the final gates fail", f"{cause} See {folder}." if cause else f"see {folder}",
+                              mail=True)
                 summary.write(ctx.run.path, stopped="the final gates fail")
-                print("\nplacido: the final gates still fail after the fixes; see the run log.", file=sys.stderr)
+                print("\nplacido: the final gates still fail after the fixes; see the run log."
+                      + (f"\n{cause}" if cause else ""), file=sys.stderr)
                 return 1
             if not ctx.settings.final_rounds:
                 if not runlog.last_event(ctx.run.path, "run.end"):
@@ -478,6 +485,18 @@ def _review(ctx: driver.Context, reviewer: config.AgentSpec) -> int:
 LAST_ROUNDS = 3  # how often one delivery runs the last gates, each time on code they had not seen
 
 
+def _outside(ctx: driver.Context, what: str) -> str:
+    """Why what failed, as the fixer found it when it changed nothing on the code as it
+    is committed now, worded for the notice of a stop; "" without such a reason. #1116
+    stopped on red CI with an email that said only that, while its fixer had found the
+    cause: Go advisories published that evening, which failed main too (2026-12-10)."""
+
+    why = checks.outside(ctx.run.path, what, implement.git(ctx.worktree, "rev-parse", "HEAD"))
+    if not why:
+        return ""
+    return f"Nothing in this change causes it: {why}" + ("" if why.endswith((".", "!", "?")) else ".")
+
+
 def _deliver(ctx: driver.Context, outcome: str) -> int:
     """Hand the reviewed change over: push it and open the pull request, wait for CI,
     answer the review comments the project names reviewers for, settle the follow-ups,
@@ -530,10 +549,15 @@ def _deliver(ctx: driver.Context, outcome: str) -> int:
                   " the conflicts, and run placido run again.", file=sys.stderr)
             return 1
         if ci in ("red", "pending"):
-            driver.show(ctx, status.STOPPED if ci == "red" else status.WAITING, f"CI {ci} on the pull request")
-            driver.notify(ctx, f"CI is {ci}", f"{pr}; run placido run again to retry", mail=ci == "red")
+            cause = _outside(ctx, "the CI checks") if ci == "red" else ""
+            driver.show(ctx, status.STOPPED if ci == "red" else status.WAITING,
+                        f"CI {ci} on the pull request" + (", from outside the change" if cause else ""))
+            driver.notify(ctx, f"CI is {ci}",
+                          f"{pr}. {cause} Run placido run again once that is sorted." if cause
+                          else f"{pr}; run placido run again to retry", mail=ci == "red")
             _summarize(ctx)
-            print(f"\nplacido: CI is {ci} on {pr}; run placido run again once it is sorted.", file=sys.stderr)
+            print(f"\nplacido: CI is {ci} on {pr}; run placido run again once it is sorted."
+                  + (f"\n{cause}" if cause else ""), file=sys.stderr)
             return 1
         head = implement.git(ctx.worktree, "rev-parse", "HEAD")
         if rounds > LAST_ROUNDS:
@@ -556,7 +580,8 @@ def _deliver(ctx: driver.Context, outcome: str) -> int:
         driver.show(ctx, status.DONE, f"pull request {pr.rsplit('/', 1)[-1]}" if pr else "review passed")
     if pr:
         title = "the pull request is ready, but the last gates fail" if failing else "the pull request is ready"
-        driver.notify(ctx, title, f"{pr} · CI {ci}")
+        cause = _outside(ctx, "the last gates") if failing else ""
+        driver.notify(ctx, title, f"{pr} · CI {ci}" + (f". {cause}" if cause else ""))
         print(f"\npull request: {pr} (CI {ci})")
     if failing:
         print(f"placido: the last gates still fail after the fixes; see {ctx.run.path / 'last-gates'}.",

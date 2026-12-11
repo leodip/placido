@@ -2902,3 +2902,14 @@ ran:
   it. Across 121 runs, what the reviews and comments added after the slices was 6% of
   the slices' lines at the median, and a third of it went into guards that read code,
   the case `docs/development/guards.md` and the review skill already warn about.
+- A stop says why when the fixer found the cause outside the change (2026-12-11). #1116
+  stopped on red CI on 2026-12-10 with an email that said only "CI is red". Its fixer
+  had changed nothing and written why: six Go advisories published that evening, which
+  failed main as well. That reason went only to the run's log, and the user had to ask
+  what happened. The fixer's reason now records the commit it looked at. The email of a
+  stop on the final gates or red CI, and the notification of last gates that fail, quote
+  it when it is about the code they stop on, and the status adds "from outside the
+  change". A reason about code a later fix or push has changed is not quoted. This came
+  from reading Anthropic's "Unhobbling agent harnesses" (2026-12-08) against placido:
+  its one missing piece was that an unattended agent's report of a broken task or
+  environment should reach somewhere the user reads.

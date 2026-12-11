@@ -229,7 +229,8 @@ def fix(
     why = unchanged(step.path / "result.md")
     if why is not None:
         found = follow_up(step.path / "result.md")
-        ctx.run.event("checks.unchanged", what=what, why=why, label=label, **({"followup": found} if found else {}))
+        ctx.run.event("checks.unchanged", what=what, why=why, label=label, commit=head[:12],
+                      **({"followup": found} if found else {}))
         return False
     commit(ctx.worktree, step.path / "result.md", ctx.run, label)
     return True
@@ -270,10 +271,14 @@ def check_follow_up(result: Path) -> list[str]:
     return []
 
 
-def outside(run_dir: Path, what: str) -> str | None:
-    """The fixer's reason for changing nothing on what failed, if it did."""
+def outside(run_dir: Path, what: str, head: str | None = None) -> str | None:
+    """The fixer's reason for changing nothing on what failed, if it did. With head,
+    only a reason it gave on that commit: a stop is told why on the code it stops on,
+    never with a reason about code a later fix or push has changed."""
 
     found = [e for e in runlog.read_events(run_dir) if e.get("event") == "checks.unchanged" and e.get("what") == what]
+    if head is not None:
+        found = [e for e in found if e.get("commit") and head.startswith(str(e["commit"]))]
     return found[-1].get("why") if found else None
 
 

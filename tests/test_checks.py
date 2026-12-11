@@ -250,6 +250,18 @@ class FinalGatesTest(unittest.TestCase):
         self.assertEqual(checks.outside(self.run.path, "the last gates"), "main fails the same e2e tests: #620 changed them.")
         self.assertEqual(self.events()[-2:], ["last_gates.failed", "last_gates.gave_up"])
 
+    def test_the_reason_holds_for_the_commit_the_fixer_looked_at(self):
+        self.fixer.unchanged = "No code changes\n\nmain fails them too.\n\n## Evidence\n- x\n"
+        checks.last_gates(self.ctx(final="", last="full"), config.AgentSpec("claude", "opus", "high"))
+        head = sh(self.repo, "git", "rev-parse", "HEAD")
+        self.assertEqual(runlog.last_event(self.run.path, "checks.unchanged")["commit"], head[:12])
+        self.assertEqual(checks.outside(self.run.path, "the last gates", head), "main fails them too.")
+        (self.repo / "later.txt").write_text("x\n")
+        sh(self.repo, "git", "add", "-A")
+        sh(self.repo, "git", "commit", "-qm", "a later fix")
+        self.assertIsNone(checks.outside(self.run.path, "the last gates", sh(self.repo, "git", "rev-parse", "HEAD")))
+        self.assertEqual(checks.outside(self.run.path, "the last gates"), "main fails them too.")
+
     def test_a_flaky_gate_the_fixer_leaves_passes_when_run_once_more(self):
         self.fixer.unchanged = "No code changes\n\nA flaky test.\n\n## Evidence\n- x\n"
         flag = self.tmp / "ran-once"  # outside the worktree, which the fixer must leave as it was

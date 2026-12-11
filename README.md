@@ -484,7 +484,10 @@ Everything else gets Herdr's notification alone. That includes an agent's questi
 dialog waiting for you, a fallback to the next agent, a quota wait, a pull request
 opened (even with its last gates failing), a review ready, and a merge. Each email
 says what happened and what to do, links the issue and the pull request, and shows how
-much of your Claude and Codex quota is used. Email settings are yours, not the project's, so they live in
+much of your Claude and Codex quota is used. When the fixer changed nothing because the
+cause is outside the change (main fails the same checks, a service is down), the email
+for the final gates or red CI gives its reason, and so does the notification for last
+gates that fail. Email settings are yours, not the project's, so they live in
 `~/.config/placido/config.toml` (or `$PLACIDO_USER_CONFIG`), never in a repository:
 
 ```toml
