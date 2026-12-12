@@ -54,9 +54,11 @@ reviewer gave, or escalate it saying so.
 
 Rules:
 
-- **Blocking findings are fixed, disputed, or escalated, never deferred.**
+- **Blocking findings are fixed, disputed, or escalated, never deferred,** unless
+  the user decided otherwise (see "Asking the user").
 - **A blocking or significant security finding is fixed or escalated, never
-  disputed or deferred.** The run does not settle security on its own judgment.
+  disputed or deferred,** unless the user decided otherwise. The run does not settle
+  security on its own judgment.
 - **Fix what the finding says, and only that.** No unrelated refactoring, and no
   changes to what the agreement decided.
 - **Tests first where a finding is about behavior:** a test that fails before the
@@ -88,6 +90,13 @@ your prompt names (`## D<n> · <your step folder's name> · <date>`, then
 finding as fixed, disputed, or deferred under the decision, or as escalated if the
 user wants it left for the pull request.
 
+An answer given under a decision names it, as `"decision": "D3"` beside its status.
+The user's decision is above the two rules on blocking and security findings: a
+security finding the user chose to track in an issue of its own is deferred, and one
+they judged not to hold is disputed. A decision the decisions file lists answers the
+finding it is about wherever it comes up again, in a later round or pass, with no
+new question.
+
 ## Review comments on the pull request
 
 When your prompt says the findings are review comments, other reviewers left them on
@@ -117,9 +126,13 @@ these differences:
   settles. The maintainer prefers things done in this pull request. The two checks
   above come first: a comment judged valid can still fail to reproduce, or cost more
   than it guards, and the dispute's note is then the reply.
-- **Do not ask the user.** The run is past asking: write no `Blocked:` result. A
-  blocking finding you can neither fix nor dispute is escalated, and the maintainer
-  is told.
+- **Ask only through an answerer.** When your prompt says questions go to an
+  answerer, a finding only the user can settle, such as a blocking or serious
+  security finding you can neither fix here nor dispute, is asked there, as "Asking
+  the user" says, and answered under the decision. Escalating it instead leaves the
+  pull request unmergeable until the user comes to it. Without an answerer, do not
+  ask: the run is past asking, so write no `Blocked:` result; a finding you can
+  neither fix nor dispute is escalated, and the maintainer is told.
 
 ## Follow-ups to build
 

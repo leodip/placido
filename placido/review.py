@@ -111,8 +111,13 @@ def check_findings(path: Path, round_: int, earlier: list[str]) -> list[str]:
     return problems
 
 
-def check_resolutions(path: Path, open_findings: list[dict[str, Any]]) -> list[str]:
-    """Problems with resolutions.json: every finding answered, within the rules."""
+def check_resolutions(path: Path, open_findings: list[dict[str, Any]], decided: frozenset[int] = frozenset()) -> list[str]:
+    """Problems with resolutions.json: every finding answered, within the rules. decided:
+    the numbers of the decisions the user made. An answer that names one of them is the
+    user's call, above the rules on blocking and security findings: #1135's comment pass
+    could not defer a lost update older than the change, a security finding, to an issue
+    of its own, and its only way out, escalating, held the merge with nobody to settle it
+    (2026-12-12)."""
 
     data, error = _load(path)
     if error:
@@ -133,6 +138,15 @@ def check_resolutions(path: Path, open_findings: list[dict[str, Any]]) -> list[s
             continue
         if not isinstance(answer.get("note"), str) or not answer["note"].strip():
             problems.append(f"finding {finding['id']} needs a note explaining its {status} answer.")
+        named = answer.get("decision")
+        if named is not None:
+            number = _decision_number(named)
+            if number is None or number not in decided:
+                problems.append(
+                    f"finding {finding['id']} names decision {named!r}, which the decisions file does not hold;"
+                    " name one as D<n>, after recording it."
+                )
+            continue  # the user's decision is above the rules below
         if finding["severity"] == "blocking" and status == "deferred":
             problems.append(f"finding {finding['id']} is blocking, so it cannot be deferred.")
         if finding.get("security") and finding["severity"] != "minor" and status in ("disputed", "deferred"):
@@ -140,6 +154,13 @@ def check_resolutions(path: Path, open_findings: list[dict[str, Any]]) -> list[s
                 f"finding {finding['id']} is a {finding['severity']} security finding: fix it or escalate it."
             )
     return problems
+
+
+def _decision_number(named: Any) -> int | None:
+    """A decision's number from how an answer names it: "D3", "3", or 3."""
+
+    text = str(named).strip().upper().removeprefix("D")
+    return int(text) if text.isdigit() else None
 
 
 # ---- prompts -------------------------------------------------------------------------
@@ -513,7 +534,7 @@ class Loop:
         return check_findings(result.parent / "findings.json", round_, earlier if round_ > 1 else [])
 
     def _check_resolutions(self, path: Path, open_findings: list[dict[str, Any]]) -> list[str]:
-        return check_resolutions(path, open_findings)
+        return check_resolutions(path, open_findings, frozenset(n for n, _ in decisions.entries(self.run.path)))
 
     def _reviewer_task(
         self, folder: Path, round_: int, budget: int, fix_commits: str, resolutions: Path | None,

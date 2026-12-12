@@ -1,6 +1,13 @@
-from placido import github, merge, runlog
+from placido import decide, github, merge, runlog, settle
 from tests.test_comments import PR, thread
 from tests.test_settle import SettleCase
+
+
+def left_answer(comment: int, source: str = "T1", title: str = "Saves write back stale settings") -> dict:
+    """A comment's answer as a pass logs it, when the pass left the comment for the user."""
+
+    return {"source": source, "comment": comment, "url": f"{PR}#discussion_r{comment}", "author": "review-bot",
+            "title": title, "outcome": "left", "text": "It predates the change; left for the maintainer."}
 
 
 class MergeHub:
@@ -58,6 +65,7 @@ class MergeTest(SettleCase):
         self.hub.head = "b" * 40
         self.hub.check_list = [{"name": "build", "bucket": "fail"}, {"name": "data", "bucket": "pending"}]
         self.follow_up("F1")
+        self.run.event("comments.settled", **{"pass": 1}, answers=[left_answer(301)])
         self.run.event("comments.passed", **{"pass": 1}, left=1)
         found = self.problems()
         for part in ("conflicts with its base", "holds commits the run did not push", "CI failed: build",
@@ -82,8 +90,44 @@ class MergeTest(SettleCase):
         self.settings = self.settings.__class__(**{**self.settings.__dict__,
                                                    "review_comments": self.settings.review_comments.__class__(("review-bot",))})
         found = self.problems()
-        self.assertTrue(any("1 follow-up left for you: Tool defect" in p for p in found), found)
+        self.assertTrue(any("1 follow-up left for you: F1 Tool defect" in p for p in found), found)
         self.assertTrue(any("1 review comment not answered yet" in p for p in found), found)
+
+    def test_a_comment_left_for_the_user_holds_it_until_a_pass_answers_it_under_their_decision(self):
+        self.hub._base._base.threads = [thread(301, replies=("maintainer",))]  # left for them, and replied so
+        self.settings = self.settings.__class__(**{**self.settings.__dict__,
+                                                   "review_comments": self.settings.review_comments.__class__(("review-bot",))})
+        self.run.event("comments.settled", **{"pass": 1}, answers=[left_answer(301)])
+        self.run.event("comments.read", **{"pass": 1}, threads=[301], reviews=[])
+        self.run.event("comments.passed", **{"pass": 1}, left=1)
+        self.assertEqual(self.problems(), ["1 review comment left for you to decide: T1 Saves write back stale"
+                                           f" settings. {merge.DECIDE}"])
+        decide.record(self.run.path, "T1", "Track it in an issue of its own")
+        self.assertEqual(self.problems(), ["1 review comment not answered yet; `placido run` answers them"])
+        self.run.event("comments.settled", **{"pass": 2}, answers=[{**left_answer(301), "outcome": "follow-up"}])
+        self.run.event("comments.read", **{"pass": 2}, threads=[301], reviews=[])
+        self.assertEqual(self.problems(), [])
+
+    def test_a_follow_up_left_for_the_user_is_settled_again_under_their_decision(self):
+        self.follow_up("F1", title="Tool defect")
+        self.run.event("settle.outcome", ident="F1", number=1, title="Tool defect", outcome="left",
+                       text="It belongs to another repository.")
+        self.assertIn("1 follow-up left for you: F1 Tool defect", self.problems()[0])
+        with self.assertRaises(decide.DecideError):
+            decide.record(self.run.path, "F2", "Skip it")
+        self.assertIn("Recorded as D1", decide.record(self.run.path, "F1", "I filed it in the tool's repository"))
+        self.assertEqual([i.ident for i in settle.open_items(self.run.path)], ["F1"])
+        self.assertEqual(self.problems(), ["1 follow-up not settled; `placido run` settles them"])
+        self.run.event("settle.outcome", ident="F1", number=1, title="Tool defect", outcome="skipped")
+        self.assertEqual(self.problems(), [])
+
+    def test_an_ended_run_reopens_for_a_comment_to_answer(self):
+        self.settings = self.settings.__class__(**{**self.settings.__dict__,
+                                                   "review_comments": self.settings.review_comments.__class__(("review-bot",))})
+        self.assertEqual(github.unfinished(self.ctx(), self.hub), "")
+        self.hub._base._base.threads = [thread(301)]  # a reviewer commented after the run ended
+        self.assertEqual(github.unfinished(self.ctx(), self.hub),
+                         f"1 review comment on pull request #450 is to answer ({PR}#discussion_r301)")
 
     def test_a_closed_or_merged_pull_request_is_not_merged(self):
         self.hub.open = False

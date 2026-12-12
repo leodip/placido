@@ -119,6 +119,11 @@ class DriveTest(DriverTestCase):
         self.assertEqual(implement.committed(self.run.path), {1, 2, 3})
         self.assertEqual(len(self.events("run.slices_done")), 1)
 
+    def test_a_resumed_run_with_every_slice_built_does_not_say_so_again(self):
+        driver.drive(self.ctx, SLICES)
+        self.assertEqual(driver.drive(self.ctx, SLICES), "done")  # #1135: resumed after it had ended
+        self.assertEqual(len(self.events("run.slices_done")), 1)
+
     def test_each_slice_start_says_how_many_slices_there_are(self):
         driver.drive(self.ctx, SLICES)
         self.assertEqual([(e["slice"], e["of"]) for e in self.events("slice.start")], [(1, 3), (2, 3), (3, 3)])
@@ -418,6 +423,40 @@ class DeliverMailTest(DriverTestCase):
         self.assertEqual(mailed, [("the final gates fail",
                                    f"Nothing in this change causes it: {why} See {self.run.path / 'final-gates'}.")])
         self.assertEqual(self.runner.herdr.statuses[-1], "stopped · final gates fail, from outside the change")
+
+    def test_a_run_resumed_after_it_ended_says_it_has_nothing_left_to_do_and_what_is_left_for_you(self):
+        from types import SimpleNamespace
+
+        from placido import cli
+
+        pr = "https://github.com/o/r/pull/9"
+        self.run.event("pr.opened", url=pr, number=9)
+        self.run.event("review.done", outcome="passed", rounds=1, escalated=0, followups=0)
+        self.run.event("comments.settled", **{"pass": 1}, answers=[{
+            "source": "T3", "comment": 301, "url": f"{pr}#discussion_r301", "author": "bot",
+            "title": "Saves write back stale settings", "outcome": "left", "text": "older than the change"}])
+        self.run.event("run.end", outcome="passed", ci="green", pr=pr)
+
+        def resume() -> None:
+            with mock.patch.object(cli, "_slice_context", return_value=(self.ctx, SLICES[:1])), \
+                    mock.patch.object(cli.driver, "drive", return_value="done"), \
+                    mock.patch.object(cli.checks, "final_gates", return_value="passed"), \
+                    mock.patch.object(cli.github, "unfinished", return_value=""), \
+                    mock.patch("sys.stdout"), mock.patch("sys.stderr"):
+                self.assertEqual(cli.cmd_run(SimpleNamespace()), 0)
+
+        resume()
+        self.assertEqual(self.runner.herdr.notes[-1], "placido · 03-x: the run has ended and has nothing left to do")
+        self.assertEqual(self.runner.herdr.bodies[-1],
+                         f"{pr}; left for you: T3 (review comment, pass 1): Saves write back stale settings"
+                         f" {pr}#discussion_r301. {cli.merging.DECIDE}")
+        self.assertEqual(self.runner.herdr.statuses[-1], "you · 1 item to decide on pull request 9")
+        self.run.event("comments.settled", **{"pass": 2}, answers=[{
+            "source": "T1", "comment": 301, "url": f"{pr}#discussion_r301", "author": "bot",
+            "title": "Saves write back stale settings", "outcome": "follow-up", "text": "filed"}])
+        resume()
+        self.assertEqual(self.runner.herdr.bodies[-1], f"{pr}; only the merge is left")
+        self.assertEqual(self.runner.herdr.statuses[-1], "done · pull request 9")
 
     def test_a_pull_request_ready_is_not_emailed(self):
         self.assertEqual(self.delivered("passed"), [])

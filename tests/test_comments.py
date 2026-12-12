@@ -8,7 +8,7 @@ from dataclasses import replace
 from datetime import datetime, timedelta
 from pathlib import Path
 
-from placido import comments, config, driver, github, prbody, runlog
+from placido import comments, config, decide, decisions, driver, github, prbody, runlog
 from placido.proc import Result
 from placido.step import StepResult
 from tests.test_followups import DRAFT
@@ -381,6 +381,57 @@ class PassTest(CommentsCase):
         body = prbody.review_comments(list(runlog.read_events(self.run.path)))
         self.assertIn("### Left for you", "\n".join(body))
         self.assertEqual(comments.read(self.hub, 450, (BOT,), self.run.path), [])  # read: not asked again
+
+
+    def test_a_comment_left_for_the_user_is_answered_again_under_their_decision(self):
+        first = self.post_follow_ups()
+        self.hub.threads = [thread(101)]
+        judged = {"findings": [finding(1, "significant", security=True)],
+                  "comments": [{"source": "T1", "title": "Saves write back stale settings", "finding": "R1-1"}]}
+        self.runner.reviews = [judged]
+        self.runner.fixes = [{"answers": {"R1-1": "escalated"}}]  # #1135: older than the change, and security
+        self.answer()
+        self.assertEqual([a["source"] for a in comments.left_for_user(self.run.path)], ["T1"])
+        self.assertEqual(comments.read(self.hub, 450, (BOT,), self.run.path), [])
+
+        said = decide.record(self.run.path, "T1", "Track it in an issue of its own")
+        self.assertIn("Recorded as D1", said)
+        self.assertIn("**Decision:** Track it in an issue of its own", decisions.path(self.run.path).read_text())
+        self.assertEqual(comments.left_for_user(self.run.path), [])
+        again = comments.read(self.hub, 450, (BOT,), self.run.path)  # answered and read before, and still to answer
+        self.assertEqual([(c.id, c.decision) for c in again], [(101, "D1: Track it in an issue of its own")])
+
+        # The next pass defers it under the decision, which no rule on security findings stands against.
+        self.runner.reviews += [judged, {"findings": [], "verdicts": [{"id": "R1-1", "verdict": "accepted-deferral"}]}]
+        self.runner.fixes = [{"answers": {"R1-1": "deferred"}, "decisions": {"R1-1": "D1"}}]
+        self.assertEqual(self.answer(), "green")
+        self.assertIn("Decided with the user (D1: Track it in an issue of its own)",
+                      (self.run.path / "comments" / "2" / "comments.md").read_text())
+        self.assertEqual(self.hub.replies[-1][0], 101)
+        self.assertTrue(self.hub.replies[-1][1].startswith("Left out of this pull request."), self.hub.replies[-1])
+        self.assertIn("Raised in: " + f"{PR}#discussion_r101", self.hub.bodies[first])
+        self.assertEqual(comments.left_for_user(self.run.path), [])
+        self.assertEqual(comments.read(self.hub, 450, (BOT,), self.run.path), [])  # answered: not read again
+        body = "\n".join(prbody.review_comments(list(runlog.read_events(self.run.path))))
+        self.assertIn("Placido answered 1 comment from review-bot[bot], in 2 passes: 1 left out as follow-ups.", body)
+        self.assertNotIn("Left for you", body)
+
+    def test_naming_what_is_not_left_for_the_user_says_what_is(self):
+        self.hub.threads = [thread(101)]
+        self.runner.reviews = [
+            {"findings": [finding(1, "blocking")], "comments": [{"source": "T1", "title": "a", "finding": "R1-1"}]},
+        ]
+        self.runner.fixes = [{"answers": {"R1-1": "escalated"}}]
+        self.answer()
+        with self.assertRaises(decide.DecideError) as caught:
+            decide.record(self.run.path, "T2", "Fix it")
+        self.assertIn("no review comment T2 is left for you. Left for you:\n- T1 (review comment, pass 1): a", str(caught.exception))
+        with self.assertRaises(decide.DecideError):
+            decide.record(self.run.path, "T1", "  ")
+        self.assertIn("Recorded as D1", decide.record(self.run.path, f"{PR}#discussion_r101", "Fix it here"))
+        with self.assertRaises(decide.DecideError) as caught:
+            decide.record(self.run.path, "T1", "Fix it")  # decided once: nothing left to decide
+        self.assertIn("the run left nothing for you that is still to decide", str(caught.exception))
 
 
 class LimitsTest(CommentsCase):

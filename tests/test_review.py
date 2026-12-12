@@ -84,6 +84,9 @@ class FakeRunner:
     def _fix(self, folder: Path, check) -> StepResult:
         plan = self.fixes.pop(0)
         answers = [{"id": i, "status": s, "note": "because"} for i, s in plan["answers"].items()]
+        for answer in answers:  # an answer given under a decision of the user's names it
+            if answer["id"] in plan.get("decisions", {}):
+                answer["decision"] = plan["decisions"][answer["id"]]
         for answer in answers:  # a fixer's reply to each comment of a finding made of several
             if answer["id"] in plan.get("replies", {}):
                 answer["replies"] = plan["replies"][answer["id"]]
@@ -309,6 +312,23 @@ class CheckTest(unittest.TestCase):
         path = self.dir / "resolutions.json"
         path.write_text(json.dumps({"resolutions": answers}))
         return review.check_resolutions(path, findings)
+
+    def test_a_decision_of_the_users_is_above_the_rules_on_blocking_and_security_findings(self):
+        findings = [finding(1, "significant", security=True), finding(2, "blocking")]
+        deferred = [{"id": "R1-1", "status": "deferred", "note": "tracked in an issue of its own"},
+                    {"id": "R1-2", "status": "disputed", "note": "the user judged it does not hold"}]
+        self.assertEqual(self.resolutions(deferred, findings), [
+            "finding R1-1 is a significant security finding: fix it or escalate it.",
+        ])
+        deferred[1]["status"] = "deferred"
+        self.assertIn("finding R1-2 is blocking, so it cannot be deferred.", self.resolutions(deferred, findings))
+
+        path = self.dir / "resolutions.json"
+        path.write_text(json.dumps({"resolutions": [{**a, "decision": d} for a, d in zip(deferred, ("D1", 2))]}))
+        self.assertEqual(review.check_resolutions(path, findings, frozenset({1, 2})), [])
+        self.assertEqual(review.check_resolutions(path, findings, frozenset({1})), [
+            "finding R1-2 names decision 2, which the decisions file does not hold; name one as D<n>, after recording it.",
+        ])
 
     def test_good_findings(self):
         self.assertEqual(self.findings({"findings": [finding(1, "blocking"), finding(2, "minor")]}), [])

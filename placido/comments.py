@@ -61,6 +61,7 @@ class Comment:
     path: str = ""
     line: int | None = None
     outdated: bool = False
+    decision: str = ""  # the user's decision on it, as D<n> and its text, when one reopened it
 
     @property
     def thread(self) -> bool:
@@ -110,34 +111,81 @@ def read(hub: github.GitHub, number: int, accounts: tuple[str, ...], run_dir: Pa
     """What the accounts left that is still to answer: each unresolved thread one of
     them started that no earlier pass read and nobody has answered, as the account
     placido acts as (placido itself, or the user by hand); then each review of theirs
-    with a text no earlier pass read."""
+    with a text no earlier pass read. A comment left for the user that they have since
+    decided about (`placido decide`) is to answer again, under the decision."""
 
     wanted = {login(a): a for a in accounts}  # each comment names its author as the config does
     me = login(hub.viewer())
     threads_done, reviews_done = handled(run_dir)
+    reopened = decided(run_dir)
     found: list[Comment] = []
     for thread in hub.review_threads(number):
         notes = thread.get("comments") or []
-        if thread.get("resolved") or not notes:
+        if not notes:
             continue
         first = notes[0]
-        if login(first["author"]) not in wanted or int(first["id"]) in threads_done:
-            continue
-        if any(login(c["author"]) == me for c in notes[1:]):
-            continue
+        author = login(first["author"])
+        again = int(first["id"]) in reopened
+        if not again:
+            if thread.get("resolved") or author not in wanted or int(first["id"]) in threads_done:
+                continue
+            if any(login(c["author"]) == me for c in notes[1:]):
+                continue
         found.append(Comment(
-            f"T{sum(1 for c in found if c.thread) + 1}", int(first["id"]), wanted[login(first["author"])], first["url"],
-            first["body"], thread.get("path") or "", thread.get("line"), bool(thread.get("outdated")),
+            f"T{sum(1 for c in found if c.thread) + 1}", int(first["id"]), wanted.get(author, first["author"]),
+            first["url"], first["body"], thread.get("path") or "", thread.get("line"), bool(thread.get("outdated")),
+            reopened.get(int(first["id"]), ""),
         ))
     texts = 0
     for item in hub.reviews(number):
-        if login(str(item.get("author") or "")) not in wanted or not str(item.get("body") or "").strip():
-            continue
-        if int(item["id"]) in reviews_done:
+        author = login(str(item.get("author") or ""))
+        again = int(item["id"]) in reopened
+        if not str(item.get("body") or "").strip() or not again and (author not in wanted or int(item["id"]) in reviews_done):
             continue
         texts += 1
-        found.append(Comment(f"B{texts}", int(item["id"]), wanted[login(str(item["author"]))], str(item.get("url") or ""),
-                             str(item["body"])))
+        found.append(Comment(f"B{texts}", int(item["id"]), wanted.get(author, str(item["author"])),
+                             str(item.get("url") or ""), str(item["body"]), decision=reopened.get(int(item["id"]), "")))
+    return found
+
+
+def final_answers(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each comment's answer as the last pass to answer it gave it, with that pass's
+    number, in the order the comments were first answered. One left for the user that
+    they have since decided about, and no pass has answered again, has the outcome
+    `decided` and the decision's number."""
+
+    latest: dict[int, dict[str, Any]] = {}
+    for event in events:
+        kind = event.get("event")
+        if kind == "comments.settled":
+            for answer in event.get("answers", []):
+                if isinstance(answer, dict) and answer.get("comment") is not None:
+                    latest[int(answer["comment"])] = {**answer, "pass": event.get("pass")}
+        elif kind == "comments.decided" and int(event["comment"]) in latest:
+            latest[int(event["comment"])] = {**latest[int(event["comment"])], "outcome": "decided",
+                                             "decision": event.get("decision")}
+    return list(latest.values())
+
+
+def left_for_user(run_dir: Path) -> list[dict[str, Any]]:
+    """The comments the run left for the user that no decision of theirs has reopened
+    since: each as the last pass to answer it did, with that pass's number."""
+
+    return [a for a in final_answers(runlog.read_events(run_dir)) if a.get("outcome") == "left"]
+
+
+def decided(run_dir: Path) -> dict[int, str]:
+    """The comments a decision of the user's reopened that no pass has read since, by id:
+    each with the decision, as D<n> and its text."""
+
+    found: dict[int, str] = {}
+    for event in runlog.read_events(run_dir):
+        kind = event.get("event")
+        if kind == "comments.decided":
+            found[int(event["comment"])] = f"D{event['decision']}: {event.get('text', '')}"
+        elif kind == "comments.read":
+            for n in [*event.get("threads", []), *event.get("reviews", [])]:
+                found.pop(int(n), None)
     return found
 
 
@@ -161,6 +209,9 @@ def write(folder: Path, comments: list[Comment], pr: str, pass_: int) -> Path:
         lines += ["", f"## {comment.source} · {kind} · {comment.author}{where}", "", comment.url]
         if comment.outdated:
             lines += ["", "Outdated: the lines it was left on have changed since."]
+        if comment.decision:
+            lines += ["", f"Decided with the user ({comment.decision}). An earlier pass left it for them, and this"
+                      " decision, as the decisions file records it, settles what is done about it."]
         fence = "`" * max(4, 1 + max((len(run) for run in re.findall(r"`+", comment.body)), default=0))
         lines += ["", f"{fence}text", comment.body.rstrip(), fence]
     path = folder / "comments.md"
@@ -555,7 +606,7 @@ def answer(
 
     settings = ctx.settings.review_comments
     run = ctx.run
-    if not settings.accounts:
+    if not settings.accounts and not decided(run.path):
         return outcome
     pr = (runlog.last_event(run.path, "pr.opened") or {}).get("url", "")
     while True:
@@ -609,7 +660,9 @@ def answer(
         left = [a for a in answers if a.outcome == "left"]
         if left:
             alerts.notify(run, ctx.herdr, "review comments need your decision",
-                          f"{_count(len(left), 'comment')} on {pr} left for you; see {run.path / 'review-comments.md'}")
+                          f"{_count(len(left), 'comment')} on {pr} left for you ({', '.join(a.source for a in left)});"
+                          f" see {run.path / 'review-comments.md'}. `placido decide` records your decision on each,"
+                          " and `placido run` then acts on it")
         if not settled.get("changed"):
             continue  # nothing pushed, so no CI to wait for: read what came in meanwhile
         outcome = ci()

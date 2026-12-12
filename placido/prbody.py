@@ -224,6 +224,7 @@ COMMENT_WORDS = (
     ("not-changed", "not changed (each reply says why)"),
     ("follow-up", "left out as follow-ups"),
     ("left", "left for you"),
+    ("decided", "decided by you, to answer again"),
 )
 
 
@@ -235,7 +236,9 @@ def review_comments(events: list[dict[str, Any]], level: str = "##") -> list[str
     unanswered = next((e for e in reversed(events) if e.get("event") == "comments.unanswered"), None)
     if not settled and not unanswered:
         return []
-    answers = [a for e in settled for a in e.get("answers", []) if isinstance(a, dict)]
+    from placido import comments  # imported here: comments reaches this module through github
+
+    answers = comments.final_answers(events)  # a comment answered again after a decision counts once
     lines = [f"{level} Review comments", ""]
     if answers:
         authors = sorted({str(a.get("author")) for a in answers})
@@ -261,7 +264,9 @@ def review_comments(events: list[dict[str, Any]], level: str = "##") -> list[str
 def _settled(events: list[dict[str, Any]]) -> str:
     """What became of the follow-ups the run settled (placido/settle.py), in a sentence."""
 
-    ended = [e for e in events if e.get("event") == "settle.outcome"]
+    from placido import followups
+
+    ended = followups.final(events)  # a follow-up settled again after a decision counts once
     parts = []
     fixed = [str(e.get("commit") or "")[:7] for e in ended if e.get("outcome") == "fixed"]
     if fixed:
@@ -275,6 +280,9 @@ def _settled(events: list[dict[str, Any]]) -> str:
     left = sum(1 for e in ended if e.get("outcome") == "left")
     if left:
         parts.append(f"{left} left for the maintainer")
+    decided = sum(1 for e in ended if e.get("outcome") == "decided")
+    if decided:
+        parts.append(f"{decided} decided by the maintainer, to settle again")
     return f"Settled: {', '.join(parts)}." if parts else ""
 
 

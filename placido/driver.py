@@ -197,6 +197,18 @@ def after_failure(ctx: Context, number: int, outcome: str) -> str | None:
     return None
 
 
+def _announced(run_dir: Path) -> bool:
+    """Whether the run said already that every slice is built, and has built none since.
+    Its notice says the final gates and the review start: #1135's run, resumed after it
+    had ended, said so again, and the manager reading it told the user the run was back
+    in review while it had ended with nothing to do (2026-12-12)."""
+
+    kinds = [e.get("event") for e in runlog.read_events(run_dir)]
+    said = max((n for n, kind in enumerate(kinds) if kind == "run.slices_done"), default=-1)
+    built = max((n for n, kind in enumerate(kinds) if kind == "slice.committed"), default=-1)
+    return said > built
+
+
 def drive(ctx: Context, slices: list[dict[str, Any]]) -> str:
     """Build slices until all are committed or one cannot be: it failed too often, every
     agent refused it, or its agent is logged out."""
@@ -207,7 +219,8 @@ def drive(ctx: Context, slices: list[dict[str, Any]]) -> str:
     while True:
         done = implement.committed(run.path)
         if len(done) == len(slices):
-            run.event("run.slices_done", slices=len(slices))
+            if not _announced(run.path):
+                run.event("run.slices_done", slices=len(slices))
             _status(ctx, status.text(status.WORKING, f"{len(slices)} slices built"))
             return "done"
         try:

@@ -152,6 +152,11 @@ resolution:
   whose fix costs more than it guards, by a fair estimate.
 - **deferred:** accept it for a follow-up only if it is not blocking **and** it is
   out of scope, as the fixer must say; reject a deferral of in-scope work.
+- **Under a decision:** an answer that names a decision of the user's (`"decision":
+  "D3"`) is judged against that decision, not the rules above: the user may defer a
+  blocking or security finding to an issue of its own, or judge that it does not
+  hold. Check that the decisions file says what the answer claims, and that the
+  answer does what it says.
 
 Then read the fix diff for regressions. Raise **new** findings only for problems
 the fixes introduced, or for something broken that you missed and is serious; do
@@ -214,6 +219,11 @@ findings, `findings.json` holds `comments`, one entry per comment judged:
 Every thread has exactly one entry, and every finding comes from an entry; two
 comments about the same problem may name the same finding. An entry with a `reply`
 gives its `verdict`: `not valid` or `not worth it`.
+
+A comment marked as decided with the user was left for them by an earlier pass, and
+their decision, in the decisions file, says what is done about it: make it a finding
+the fixer answers under that decision, unless the decision itself says it does not
+hold.
 
 **Later rounds** verify as the section above says, with one difference: the fixer may
 defer a finding that is too big for this pull request (more than about an

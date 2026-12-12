@@ -21,7 +21,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Any
 
-from placido import comments, config, runlog, settle
+from placido import comments, config, followups, runlog, settle
 
 
 def problems(run_dir: Path, settings: config.Config, hub: Any) -> list[str]:
@@ -60,20 +60,23 @@ def problems(run_dir: Path, settings: config.Config, hub: Any) -> list[str]:
         if waiting:
             found.append(f"{len(waiting)} review comment{'s' if len(waiting) != 1 else ''} not answered yet;"
                          " `placido run` answers them")
-    passed = [e for e in runlog.read_events(run_dir) if e.get("event") == "comments.passed"]
-    left = sum(int(e.get("left") or 0) for e in passed)
+    left = comments.left_for_user(run_dir)
     if left:
-        found.append(f"{left} review comment{'s' if left != 1 else ''} left for you to decide")
+        found.append(f"{len(left)} review comment{'s' if len(left) != 1 else ''} left for you to decide: "
+                     + "; ".join(f"{a.get('source')} {a.get('title')}" for a in left)[:200]
+                     + f". {DECIDE}")
     if settings.followups.settle:
         open_ = settle.open_items(run_dir)
         if open_:
             found.append(f"{len(open_)} follow-up{'s' if len(open_) != 1 else ''} not settled; `placido run` settles them")
-        yours = [e for e in runlog.read_events(run_dir)
-                 if e.get("event") == "settle.outcome" and e.get("outcome") == "left"]
+        yours = [e for e in followups.final(runlog.read_events(run_dir)) if e.get("outcome") == "left"]
         if yours:
             found.append(f"{len(yours)} follow-up{'s' if len(yours) != 1 else ''} left for you: "
-                         + "; ".join(str(e.get("title")) for e in yours)[:200])
+                         + "; ".join(f"F{e.get('number')} {e.get('title')}" for e in yours)[:200] + f". {DECIDE}")
     return found
+
+
+DECIDE = "`placido decide` records your decision on each, and `placido run` then acts on it"
 
 
 def _after(run_dir: Path, later: str, earlier: str) -> bool:

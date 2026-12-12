@@ -85,12 +85,15 @@ def patient(run: Runner, sleep: Callable[[float], None] = time.sleep) -> Runner:
     return call
 
 
+UNKNOWN_TRIES, UNKNOWN_PAUSE = 6, 5.0  # GitHub's UNKNOWN on whether a pull request merges, asked about for 25s
+
+
 class GitHub:
     """The few gh and git calls delivery needs, against one repository."""
 
     def __init__(self, repo: str, worktree: Path, run: Runner = run_answer,
                  sleep: Callable[[float], None] = time.sleep) -> None:
-        self.repo, self.worktree, self._run = repo, worktree, patient(run, sleep)
+        self.repo, self.worktree, self._run, self._sleep = repo, worktree, patient(run, sleep), sleep
 
     def _call(self, *argv: str, timeout: float = 120) -> str:
         result = self._run(list(argv), timeout=timeout)
@@ -137,12 +140,23 @@ class GitHub:
 
     def conflicting(self, number: int) -> bool:
         """Whether GitHub says the pull request conflicts with its base. It runs no
-        workflow on such a pull request, so its checks say nothing about the change."""
+        workflow on such a pull request, so its checks say nothing about the change.
+        After the base moves, GitHub works the answer out only once asked, and says
+        UNKNOWN until then: asked again, up to UNKNOWN_TRIES times, since an UNKNOWN taken
+        for "no conflict" ends a resumed run with nothing to do on a pull request that
+        cannot be merged."""
 
-        result = self._run(
-            ["gh", "pr", "view", str(number), "-R", self.repo, "--json", "mergeable", "--jq", ".mergeable"], timeout=120,
-        )
-        return result.code == 0 and result.out.strip() == "CONFLICTING"
+        for attempt in range(UNKNOWN_TRIES):
+            result = self._run(
+                ["gh", "pr", "view", str(number), "-R", self.repo, "--json", "mergeable", "--jq", ".mergeable"],
+                timeout=120,
+            )
+            state = result.out.strip() if result.code == 0 else ""
+            if state != "UNKNOWN":
+                return state == "CONFLICTING"
+            if attempt + 1 < UNKNOWN_TRIES:
+                self._sleep(UNKNOWN_PAUSE)
+        return False
 
     def is_open(self, number: int) -> bool:
         """Whether the pull request is open: neither merged nor closed."""
@@ -348,11 +362,14 @@ def deliver(
 
 def unfinished(ctx: "driver.Context", github: GitHub | None = None) -> str:  # noqa: F821
     """Why a run that has ended must deliver once more, or "" when it need not: its pull
-    request is open and conflicts with its base, or a follow-up of it is not settled. The
-    base moves after a run ends, when another pull request is merged first. With a
-    conflict GitHub runs no CI on this one, and it cannot be merged, so the run's "green"
-    no longer says anything (#958, 2026-11-30). Without one it can be merged as it is:
-    a base that only gained commits reopens nothing (placido/merge.py says why)."""
+    request is open and conflicts with its base, a review comment on it is to answer, or
+    a follow-up of it is not settled. The base moves after a run ends, when another pull
+    request is merged first. With a conflict GitHub runs no CI on this one, and it cannot
+    be merged, so the run's "green" no longer says anything (#958, 2026-11-30). Without
+    one it can be merged as it is: a base that only gained commits reopens nothing
+    (placido/merge.py says why). A comment is to answer when a reviewer left it after the
+    run ended, or the user decided about one the run had left for them (`placido
+    decide`): `placido merge` refuses both and sends them here, so they reopen the run."""
 
     run = ctx.run
     opened = runlog.last_event(run.path, "pr.opened")
@@ -370,7 +387,13 @@ def unfinished(ctx: "driver.Context", github: GitHub | None = None) -> str:  # n
     base = str(record.get("base") or ctx.settings.base)
     if github.conflicting(number):
         return f"pull request #{number} conflicts with {base}"
-    from placido import settle
+    from placido import comments, settle
+
+    accounts = ctx.settings.review_comments.accounts
+    waiting = comments.read(github, number, accounts, run.path) if accounts or comments.decided(run.path) else []
+    if waiting:
+        return (f"{len(waiting)} review comment{'s' if len(waiting) != 1 else ''} on pull request #{number}"
+                f" {'are' if len(waiting) != 1 else 'is'} to answer ({', '.join(c.url for c in waiting)[:300]})")
 
     left = settle.unsettled(ctx)
     if left:

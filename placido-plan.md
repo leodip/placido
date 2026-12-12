@@ -2913,3 +2913,23 @@ ran:
   from reading Anthropic's "Unhobbling agent harnesses" (2026-12-08) against placido:
   its one missing piece was that an unattended agent's report of a broken task or
   environment should reach somewhere the user reads.
+- Nothing left for the user holds a run for good (2026-12-12). #1135's comment pass met
+  a lost update older than the change, a security finding, which the fixer may neither
+  defer nor dispute, and which the comment pass forbade it to ask about, a rule from
+  2026-11-14, before the answerer existed. It escalated, the comment was left for the
+  user, and `placido merge` refused it for good: nothing could lower the count of
+  comments left. The user decided from their phone to track it in an issue of its own;
+  the manager they had handed their merges to filed one, then resumed the run, which
+  found nothing to do and still announced that the final gates and the review start,
+  and the manager told the user the run was back in review. Across 199 finished runs it
+  was the only one with a comment left for the user, and none had left a follow-up. Now:
+  with an answerer, the comment pass asks instead of escalating; an answer under a
+  decision names it (`"decision": "D3"`), and the user's decision is above the rules on
+  blocking and security findings, for the reviewer too; `placido decide <issue> <item>
+  "<decision>"` records a decision on what is left, and the next `placido run` answers
+  the comment or settles the follow-up again under it; an ended run reopens for a
+  comment left after it ended, which `placido merge` already sent to `placido run`; the
+  merge counts what is left from each item's latest answer; a resumed run says when it
+  has nothing to do, and what is left for the user; "every slice is built" is said once;
+  and GitHub's UNKNOWN on whether a pull request merges is asked again for 25 seconds
+  rather than taken for "no conflict".

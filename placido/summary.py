@@ -290,12 +290,16 @@ def _posted_follow_ups(events: list[dict[str, Any]]) -> list[str]:
         lines += [f"- {e.get('count', '')} more, after the comment was edited: {e.get('url')}"
                   for e in events if e.get("event") == "followups.continued"]
     lines += [f"- Noted on #{e.get('issue')}: {e.get('url')}" for e in noted]
-    ended = [e for e in events if e.get("event") == "settle.outcome"]
+    from placido import followups
+
+    ended = followups.final(events)
     if ended:
         lines += ["", "## Follow-ups settled", ""]
         for e in ended:
             what = {"fixed": f"fixed in {str(e.get('commit') or '')[:7]}", "filed": f"filed as {e.get('url')}",
-                    "skipped": "not filed", "left": "LEFT FOR YOU"}.get(str(e.get("outcome")), str(e.get("outcome")))
+                    "skipped": "not filed", "left": "LEFT FOR YOU",
+                    "decided": f"decided by you (D{e.get('decision')}), to settle again"}.get(
+                str(e.get("outcome")), str(e.get("outcome")))
             text = f": {e.get('text')}" if e.get("text") and e.get("outcome") != "filed" else ""
             lines.append(f"- {e.get('number')}. {e.get('title')}: {what}{text}")
     return lines + [""]

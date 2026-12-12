@@ -114,7 +114,14 @@ is posted, pushed, or merged until you pick it (see
    whose base has gained commits since still merges, as long as there is no conflict,
    so several merge in a row: read the base's own CI once after the last. Two pull
    requests that are each green can break the base together, and that CI run is what
-   says so. A conflict goes back to `placido run`, which takes the base in.
+   says so. A conflict goes back to `placido run`, which takes the base in, and so
+   does a review comment left after the run ended, which it answers. What the run left
+   for you, a review comment or a follow-up, you settle with `placido decide <issue>
+   <item> "<decision>"`, as the merge's refusal names the item (`T3`, `F2`): it records
+   the decision where every later agent reads it, and the next `placido run` answers
+   the comment, or settles the follow-up, again under it, with CI and the last gates
+   after it as that needs. A run resumed with nothing left to do says so, and what is
+   left for you.
 11. **Close.** After the merge, `placido close` runs your project's teardown,
    removes the worktree and its workspace, brings your base branch up to date, and
    deletes the issue's branch once its pull request is merged. An unmerged branch
@@ -402,7 +409,9 @@ another repository is filed there only when `repos` names it, and is left for yo
 otherwise. An issue placido files ends by saying where it came from: "Follow-up of #965,
 filed by Placido from pull request #993", then why it was left out. With `label` it
 also shows as a follow-up in the issue list, and `gh issue list --label follow-up`
-lists them. An item left for you is not marked settled, and holds `placido merge`.
+lists them. An item left for you is not marked settled, and holds `placido merge` until
+you decide it: `placido decide <issue> F<n> "<decision>"`, which the next `placido run`
+settles it under.
 
 ### Review comments
 
@@ -449,7 +458,13 @@ past `growth_floor` lines, it builds only blocking findings and serious security
 the rest are left out as follow-ups to file or skip, follow-ups are filed rather than
 built, and you are told once.
 
-Every comment gets a reply, including one left for you, which says so.
+Every comment gets a reply, including one left for you, which says so. A comment is
+left for you only when the fixer can settle it no other way, such as a blocking or
+serious security finding it can neither fix here nor dispute. With an answerer
+(`[questions]`), the fixer asks it first, and acts on the answer: a security finding
+older than the change that you choose to track in an issue of its own is deferred and
+filed, which no rule of the run's own would allow. Without one, or when the answer is
+to leave it, it holds `placido merge` until you `placido decide` it.
 Comments on the pull request's conversation, such as a bot's summary, are not answered;
 nor are replies inside a thread. The review runs `final_rounds` more rounds after the
 one that judges the comments, and the last gates do not run again on its fixes, which
@@ -712,6 +727,8 @@ notes for these agents go in `.placido/notes/pr.md` (all of them), `scan.md`,
 | `placido implement [slice]` | Builds one slice by hand |
 | `placido review` | Reviews the change and delivers it, as `run` does at its end |
 | `placido pr <number>` | Reviews a contributor's pull request with two reviewers and a judge, then acts as you pick; resumes |
+| `placido merge [issue]` | Squash-merges a finished run's pull request, or says what is in the way |
+| `placido decide <issue> <item> <decision>` | Records your decision on a review comment (`T3`) or follow-up (`F2`) a run left for you; the next `placido run` acts on it |
 | `placido close [issue]` | Teardown, worktree, and workspace removed, base pulled, merged branch deleted; `--force` discards changes |
 | `placido status` | Every issue in progress, those needing you first |
 | `placido report [run]` | A run's steps, time, and tokens; `--runs` for trends, `--json` for data |

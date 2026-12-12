@@ -139,10 +139,33 @@ SETTLED = re.compile(re.escape(UNSETTLED) + r"|Settled so far: [^\n]*")
 HEADING = re.compile(r"^### (\d+)\. ")
 
 
-def outcomes(run_dir: Path) -> dict[str, dict[str, Any]]:
-    """What became of each follow-up the run settled, by its ident (placido/settle.py)."""
+def final(events: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Each follow-up's outcome as the last pass to settle it logged it, in the order
+    they were first settled. One left for the user that they have since decided about,
+    and no pass has settled again, has the outcome `decided` and the decision's number."""
 
-    return {str(e.get("ident")): e for e in runlog.read_events(run_dir) if e.get("event") == "settle.outcome"}
+    latest: dict[str, dict[str, Any]] = {}
+    for event in events:
+        if event.get("event") == "settle.outcome":
+            latest[str(event.get("ident"))] = event
+        elif event.get("event") == "settle.decided" and str(event.get("ident")) in latest:
+            latest[str(event.get("ident"))] = {**latest[str(event.get("ident"))], "outcome": "decided",
+                                               "decision": event.get("decision")}
+    return list(latest.values())
+
+
+def outcomes(run_dir: Path) -> dict[str, dict[str, Any]]:
+    """What became of each follow-up the run settled, by its ident (placido/settle.py). A
+    follow-up left for the user that they have since decided about (`placido decide`) is
+    unsettled again, until a pass settles it under the decision."""
+
+    found: dict[str, dict[str, Any]] = {}
+    for event in runlog.read_events(run_dir):
+        if event.get("event") == "settle.outcome":
+            found[str(event.get("ident"))] = event
+        elif event.get("event") == "settle.decided":
+            found.pop(str(event.get("ident")), None)
+    return found
 
 
 def outcome_line(outcome: dict[str, Any]) -> str:

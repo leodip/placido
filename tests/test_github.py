@@ -29,6 +29,7 @@ class FakeGh:
         self.lag = 0  # after each push, how many polls GitHub still has the previous head
         self.behind = 0
         self.conflicting = False  # whether GitHub says the pull request conflicts with its base
+        self.merge_states: list[str] = []  # what GitHub says first, before conflicting: UNKNOWN while it works it out
         self.lacking = 0  # how many commits of the base the branch does not hold
         self.state = "OPEN"  # the pull request's state, as GitHub has it
 
@@ -58,6 +59,8 @@ class FakeGh:
         if what == "pr view" and "state" in argv:
             return Result(0, self.state + "\n")
         if what == "pr view" and "mergeable" in argv:
+            if self.merge_states:
+                return Result(0, self.merge_states.pop(0) + "\n")
             return Result(0, "CONFLICTING\n" if self.conflicting else "MERGEABLE\n")
         if what == "pr view":
             if self.behind:
@@ -570,6 +573,16 @@ class BaseMergeTest(DeliverCase):
         self.assertEqual(github.unfinished(ctx, self.hub), "pull request #461 conflicts with main")
         self.gh.state = "MERGED"
         self.assertEqual(github.unfinished(ctx, self.hub), "")
+
+    def test_github_working_out_whether_a_pull_request_merges_is_waited_for(self):
+        pauses: list[float] = []
+        hub = github.GitHub("leodip/goiabada", self.repo, self.gh, sleep=pauses.append)
+        self.gh.merge_states, self.gh.conflicting = ["UNKNOWN", "UNKNOWN"], True  # the base just moved
+        self.assertTrue(hub.conflicting(461))
+        self.assertEqual(pauses, [github.UNKNOWN_PAUSE] * 2)
+        self.gh.merge_states = ["UNKNOWN"] * github.UNKNOWN_TRIES  # it never works it out: no conflict to act on
+        self.assertFalse(hub.conflicting(461))
+        self.assertEqual(len(pauses), 2 + github.UNKNOWN_TRIES - 1)
 
     def test_an_ended_run_stays_ended_when_its_base_only_gained_commits(self):
         ctx = self.ctx()

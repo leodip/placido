@@ -14,6 +14,7 @@ from pathlib import Path
 from placido import __version__, ask, checks, comments, config, doctor, driver, followups, gate, github, implement, issues, mutate, pr, pragents, prgh, prmenu, report, review, runlog, spec, start, status, step, summary, vet
 from placido import close as closing
 from placido import retro as retrospect
+from placido import decide as deciding
 from placido import merge as merging
 from placido import settle
 from placido.herdr import Herdr, HerdrError
@@ -422,6 +423,7 @@ def cmd_run(args: argparse.Namespace) -> int:
                 if runlog.last_event(ctx.run.path, "run.end"):
                     why = github.unfinished(ctx) if delivered else ""
                     if not why:
+                        _nothing_to_do(ctx)
                         _summarize(ctx)
                         return 0
                     # The run ended, and its pull request is not done after all: deliver again.
@@ -572,12 +574,7 @@ def _deliver(ctx: driver.Context, outcome: str) -> int:
         github.refresh_body(ctx)
     failing = last == "failed"
     ctx.run.event("run.end", outcome=outcome, ci=ci, pr=pr or None, **({"last_gates": last} if failing else {}))
-    if outcome == "escalated":
-        driver.show(ctx, status.YOU, "review needs your decisions")
-    elif failing:
-        driver.show(ctx, status.YOU, "the last gates fail" + (f" on pull request {pr.rsplit('/', 1)[-1]}" if pr else ""))
-    else:
-        driver.show(ctx, status.DONE, f"pull request {pr.rsplit('/', 1)[-1]}" if pr else "review passed")
+    _show_end(ctx, outcome, failing, pr)
     if pr:
         title = "the pull request is ready, but the last gates fail" if failing else "the pull request is ready"
         cause = _outside(ctx, "the last gates") if failing else ""
@@ -690,6 +687,33 @@ def cmd_merge(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_decide(args: argparse.Namespace) -> int:
+    """Record the user's decision on what a run left for them; the next `placido run`
+    acts on it (placido/decide.py)."""
+
+    try:
+        root = start.project_root(Path.cwd())
+        runs_root = runlog.runs_dir()
+        if args.run:
+            path = runlog.resolve_run(args.run, runs_root)
+        else:
+            path = start.find_run(root, runs_root, args.issue, unready=True)
+    except (start.StartError, config.ConfigError) as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    try:
+        with driver.Lock(path):
+            said = deciding.record(path, args.item, " ".join(args.decision))
+    except driver.RunError as error:
+        print(f"placido: {error}; decide once it has stopped", file=sys.stderr)
+        return 1
+    except deciding.DecideError as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    print(said)
+    return 0
+
+
 def cmd_close(args: argparse.Namespace) -> int:
     """Clean up an issue: teardown, its worktree and workspace, then the base pulled and
     the branch deleted once its work is merged."""
@@ -757,6 +781,37 @@ def _codex_daemon_lines(path: Path) -> list[str]:
                 f" Once none runs: {event.get('fix')}"
             )
     return lines
+
+
+def _show_end(ctx: driver.Context, outcome: str, failing: bool, pr: str) -> None:
+    """The status of a run that has ended: what is left for the user, if anything."""
+
+    left = deciding.left(ctx.run.path)
+    if outcome == "escalated":
+        driver.show(ctx, status.YOU, "review needs your decisions")
+    elif failing:
+        driver.show(ctx, status.YOU, "the last gates fail" + (f" on pull request {pr.rsplit('/', 1)[-1]}" if pr else ""))
+    elif left:
+        driver.show(ctx, status.YOU, f"{len(left)} item{'s' if len(left) != 1 else ''} to decide"
+                    + (f" on pull request {pr.rsplit('/', 1)[-1]}" if pr else ""))
+    else:
+        driver.show(ctx, status.DONE, f"pull request {pr.rsplit('/', 1)[-1]}" if pr else "review passed")
+
+
+def _nothing_to_do(ctx: driver.Context) -> None:
+    """Tell the user a run resumed after it ended has nothing left to do, and what is left
+    for them, so nobody reads its resumption as work under way (#1135, 2026-12-12)."""
+
+    end = runlog.last_event(ctx.run.path, "run.end") or {}
+    pr = str(end.get("pr") or "")
+    _show_end(ctx, str(end.get("outcome") or ""), end.get("last_gates") == "failed", pr)
+    left = deciding.left(ctx.run.path)
+    body = ((f"{pr}; " if pr else "") + "left for you: " + "; ".join(left)
+            + f". {merging.DECIDE}") if left else (f"{pr}; " if pr else "") + "only the merge is left"
+    driver.notify(ctx, "the run has ended and has nothing left to do", body)
+    lines = "".join(f"\n- left for you: {line}" for line in left)
+    print("\nplacido: the run has ended, and has nothing left to do"
+          + (f":{lines}\n{merging.DECIDE}." if left else "."))
 
 
 def _summarize(ctx: driver.Context) -> None:
@@ -1046,6 +1101,15 @@ def build_parser() -> argparse.ArgumentParser:
     land.add_argument("issue", nargs="?", help="the issue, in full or by a unique prefix (default: this worktree's)")
     land.add_argument("--run", help="a run as `placido runs` lists it")
     land.set_defaults(func=cmd_merge)
+    choose = commands.add_parser(
+        "decide", help="record your decision on a review comment or follow-up a run left for you; `placido run` acts on it"
+    )
+    choose.add_argument("issue", help="the issue, in full or by a unique prefix")
+    choose.add_argument("item", help="what was left: a review comment as the run labels it (T3, B1), or its URL;"
+                        " a follow-up as F<number>")
+    choose.add_argument("decision", nargs="+", help="what you decided, in a sentence: the agents act on it")
+    choose.add_argument("--run", help="a run as `placido runs` lists it, instead of the issue's latest")
+    choose.set_defaults(func=cmd_decide)
     shut = commands.add_parser(
         "close", help="clean up an issue: teardown, worktree, workspace (the branch stays)"
     )
