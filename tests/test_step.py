@@ -32,6 +32,7 @@ class FakeHerdr:
         self.answer = "yes"  # how the user answers a dialog
         self.write_after_answer = False
         self.startup_dialog: str | None = None  # status Herdr reports under it: blocked or idle
+        self.added_footer = "Enter to confirm · Esc to exit"  # under the question about an added folder
         self.working_timeout = False
         self.session: dict | None = {"agent": "claude", "kind": "id", "value": "abc-123"}
         self.calls: list[tuple] = []
@@ -67,6 +68,9 @@ class FakeHerdr:
         if self.startup_dialog == "trust":
             self.trust, self.dialog, self.status = 0, True, "blocked"
             raise HerdrError("agent is blocked during startup", "agent_not_ready")
+        if self.startup_dialog == "trust-idle":  # Herdr took the agent for idle under it (2026-12-12)
+            self.trust, self.dialog, self.status = 0, True, "idle"
+            return
         if self.startup_dialog:
             self.dialog, self.status = True, self.startup_dialog
             if self.startup_dialog == "blocked":
@@ -181,7 +185,7 @@ class FakeHerdr:
                 "Adding a new directory:\n\n/runs/pr-1017/rounds/1\n\n"
                 "This session hasn't worked here before. Is this a directory you created or one you trust?\n"
                 "Claude Code'll be able to read, edit, and execute files here.\n\nSecurity guide\n\n"
-                f"{marks[0]} No, start without it\n{marks[1]} Yes, add it\n\nEnter to confirm · Esc to exit\n"
+                f"{marks[0]} No, start without it\n{marks[1]} Yes, add it\n\n{self.added_footer}\n"
             )
         if self.trust is not None and self.codex:
             marks = ["›" if self.trust == i else " " for i in (0, 1)]
@@ -613,6 +617,18 @@ class DialogTest(StepTestCase):
         self.assertEqual(keys, [("down",), ("enter",)])
         self.assertIn("agent.trusted", self.events())
         self.assertNotIn("agent.blocked", self.events())
+
+    def test_the_added_folder_question_is_answered_whatever_its_footer_and_herdr_say(self):
+        self.fake.startup_dialog = "trust-idle"  # Claude Code 2.1.346, under which Herdr says idle
+        self.fake.added = True
+        self.fake.added_footer = ("To add it, press ↓ to Yes, then Enter (your text is kept) · To start without it,"
+                                  " press ↓ ↑, then Enter (your text is dropped) · esc to exit")
+        result = self.step()
+        self.assertEqual(result.outcome, "success")
+        keys = [c[1] for c in self.fake.calls if c[0] == "keys"]
+        self.assertEqual(keys, [("down",), ("enter",)])  # answered before any prompt is typed into it
+        self.assertIn("agent.trusted", self.events())
+        self.assertEqual(len(self.fake.prompts()), 1)
 
     def test_codex_trust_question_is_answered_too(self):
         self.fake.startup_dialog = "trust"

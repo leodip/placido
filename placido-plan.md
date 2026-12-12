@@ -2941,3 +2941,9 @@ ran:
   placido command that works on a run (run, spec, implement, review, start) runs in its
   worktree. And the refusal of a deferred blocking or security finding names the way a
   decision of the user's settles it, `"decision": "D<n>"`.
+- A trust question is a dialog whatever its footer (2026-12-12). Claude Code 2.1.346
+  changed the footer under its question about a folder added with `--add-dir` to
+  "… · esc to exit", which no footer placido knew matches, and Herdr reported the agent
+  idle under it. `placido pr 1158`'s scan was prompted into the question, nudged, and
+  given up on with no result. A screen that shows one of the trust questions placido
+  answers is now a dialog by itself, so it is answered before any prompt.

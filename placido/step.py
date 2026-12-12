@@ -763,9 +763,15 @@ class Step:
             return answer
 
     def _dialog(self, pane: str) -> bool:
+        """Whether a dialog shows: a footer one has, or a trust question placido answers.
+        The question is enough by itself: Claude Code 2.1.346 changed the footer of its
+        question about an added folder to "… · esc to exit", Herdr reported the agent
+        idle under it, and `placido pr 1158`'s scan was prompted into the question, then
+        given up on with no result (2026-12-12)."""
+
         screen = self._screen(pane, source="visible")
         tail = "\n".join(screen.splitlines()[-15:])
-        return any(marker in tail for marker in DIALOG_MARKERS)
+        return any(marker in tail for marker in DIALOG_MARKERS) or any(d.question in screen for d in TRUST_DIALOGS)
 
     def _notify(self, title: str, body: str, mail: bool = False) -> None:
         """Notify the user, naming the issue, since several can be in flight at once."""
