@@ -2933,3 +2933,11 @@ ran:
   has nothing to do, and what is left for the user; "every slice is built" is said once;
   and GitHub's UNKNOWN on whether a pull request merges is asked again for 25 seconds
   rather than taken for "no conflict".
+- A status says "working" only while placido works (2026-12-12). After #1135's no-op
+  resume, its status still said "working · 9 slices built", the last thing the process
+  wrote; the manager read it, told the user placido was already running #1135, and
+  resumed nothing, half an hour after the user had given their decision. `placido
+  status` now shows a run whose status says working or waiting as stopped when no
+  placido command that works on a run (run, spec, implement, review, start) runs in its
+  worktree. And the refusal of a deferred blocking or security finding names the way a
+  decision of the user's settles it, `"decision": "D<n>"`.

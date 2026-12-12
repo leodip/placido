@@ -14,6 +14,7 @@ interview deferred is at rest too: `done · deferred: <when to start>`.
 
 from __future__ import annotations
 
+import os
 import re
 from pathlib import Path
 
@@ -37,6 +38,43 @@ def read(run_dir: Path) -> str:
         return (run_dir / FILE).read_text(encoding="utf-8").strip()
     except OSError:
         return ""
+
+
+LIVE = ("run", "spec", "implement", "review", "start")  # the commands that work on a run, and last while they do
+
+
+def working_in(worktree: str) -> bool | None:
+    """Whether a placido command that works on a run (LIVE) runs in the worktree now, or
+    None where the system cannot tell (no /proc)."""
+
+    proc = Path("/proc")
+    if not proc.is_dir():
+        return None
+    where = os.path.realpath(worktree)
+    for entry in proc.iterdir():
+        if not entry.name.isdigit():
+            continue
+        try:
+            argv = [word.decode(errors="replace") for word in (entry / "cmdline").read_bytes().split(b"\0")]
+            cwd = os.readlink(entry / "cwd")
+        except OSError:
+            continue
+        at = next((n for n, word in enumerate(argv[:3]) if Path(word).name == "placido"), None)
+        if at is not None and len(argv) > at + 1 and argv[at + 1] in LIVE and os.path.realpath(cwd) == where:
+            return True
+    return False
+
+
+def current(run_dir: Path, worktree: str) -> str:
+    """The run's status, unless it says the run is at work and no placido process is:
+    then the run has stopped, whatever it wrote last. #1135's said "working" for half an
+    hour after its process had ended, and the manager reading it told the user the run
+    was under way, and resumed nothing (2026-12-12)."""
+
+    value = read(run_dir)
+    if value.split(" ", 1)[0] in (WORKING, WAITING) and worktree and working_in(worktree) is False:
+        return text(STOPPED, f"placido is not running; it last said: {value}")
+    return value
 
 
 def text(state: str, detail: str = "") -> str:
@@ -75,7 +113,7 @@ def board(runs_root: Path, now: float | None = None) -> str:
         if created["path"] in claimed:
             continue  # a newer run, such as a retried setup, has taken over this worktree
         claimed.add(created["path"])
-        value = read(run) or (text(DONE, runlog.outcome(run)) if "run.end" in kinds else text(READY))
+        value = current(run, created["path"]) or (text(DONE, runlog.outcome(run)) if "run.end" in kinds else text(READY))
         state = value.split(" ", 1)[0]
         if state == DONE:
             value += " · placido close when finished"  # its worktree and stack are still up

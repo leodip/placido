@@ -318,10 +318,12 @@ class CheckTest(unittest.TestCase):
         deferred = [{"id": "R1-1", "status": "deferred", "note": "tracked in an issue of its own"},
                     {"id": "R1-2", "status": "disputed", "note": "the user judged it does not hold"}]
         self.assertEqual(self.resolutions(deferred, findings), [
-            "finding R1-1 is a significant security finding: fix it or escalate it.",
+            "finding R1-1 is a significant security finding: fix it or escalate it, unless a decision of the user's"
+            ' settles it otherwise: then name it, as "decision": "D<n>".',
         ])
         deferred[1]["status"] = "deferred"
-        self.assertIn("finding R1-2 is blocking, so it cannot be deferred.", self.resolutions(deferred, findings))
+        self.assertIn("finding R1-2 is blocking, so it cannot be deferred, unless a decision of the user's says so: then"
+                      ' name it, as "decision": "D<n>".', self.resolutions(deferred, findings))
 
         path = self.dir / "resolutions.json"
         path.write_text(json.dumps({"resolutions": [{**a, "decision": d} for a, d in zip(deferred, ("D1", 2))]}))
@@ -353,7 +355,8 @@ class CheckTest(unittest.TestCase):
 
     def test_blocking_cannot_be_deferred(self):
         problems = self.resolutions([{"id": "R1-1", "status": "deferred", "note": "later"}], [finding(1, "blocking")])
-        self.assertEqual(problems, ["finding R1-1 is blocking, so it cannot be deferred."])
+        self.assertEqual(problems, ["finding R1-1 is blocking, so it cannot be deferred, unless a decision of the"
+                                    ' user\'s says so: then name it, as "decision": "D<n>".'])
 
     def test_serious_security_cannot_be_disputed_or_deferred(self):
         for status in ("disputed", "deferred"):
@@ -361,7 +364,7 @@ class CheckTest(unittest.TestCase):
                 problems = self.resolutions(
                     [{"id": "R1-1", "status": status, "note": "x"}], [finding(1, "significant", security=True)]
                 )
-                self.assertIn("a significant security finding: fix it or escalate it.", problems[0])
+                self.assertIn("a significant security finding: fix it or escalate it, unless", problems[0])
         minor = self.resolutions([{"id": "R1-1", "status": "disputed", "note": "x"}], [finding(1, "minor", security=True)])
         self.assertEqual(minor, [])
 

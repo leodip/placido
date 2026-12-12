@@ -148,10 +148,12 @@ def check_resolutions(path: Path, open_findings: list[dict[str, Any]], decided: 
                 )
             continue  # the user's decision is above the rules below
         if finding["severity"] == "blocking" and status == "deferred":
-            problems.append(f"finding {finding['id']} is blocking, so it cannot be deferred.")
+            problems.append(f"finding {finding['id']} is blocking, so it cannot be deferred, unless a decision of the"
+                            ' user\'s says so: then name it, as "decision": "D<n>".')
         if finding.get("security") and finding["severity"] != "minor" and status in ("disputed", "deferred"):
             problems.append(
-                f"finding {finding['id']} is a {finding['severity']} security finding: fix it or escalate it."
+                f"finding {finding['id']} is a {finding['severity']} security finding: fix it or escalate it, unless a"
+                ' decision of the user\'s settles it otherwise: then name it, as "decision": "D<n>".'
             )
     return problems
 
