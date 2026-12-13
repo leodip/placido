@@ -35,7 +35,7 @@ def cmd_email_test(args: argparse.Namespace) -> int:
 
 def cmd_doctor(args: argparse.Namespace) -> int:
     checks = doctor.run_checks()
-    print(doctor.format_checks(checks, color=sys.stdout.isatty()))
+    print(doctor.format_checks(checks, color=runlog.wants_colour(sys.stdout)))
     return 1 if doctor.failed(checks) else 0
 
 
@@ -1102,8 +1102,9 @@ def cmd_log(args: argparse.Namespace) -> int:
         print(f"placido: no run found{f' at {path}' if path else ''}", file=sys.stderr)
         return 1
     print(f"run folder: {path}\n")
+    colour = runlog.wants_colour(sys.stdout)
     for event in runlog.read_events(path):
-        print(runlog.format_event(event))
+        print(runlog.format_event(event, colour=colour))
     return 0
 
 

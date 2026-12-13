@@ -750,7 +750,7 @@ notes for these agents go in `.placido/notes/pr.md` (all of them), `scan.md`,
 | `placido status` | Every issue in progress, those needing you first |
 | `placido report [run]` | A run's steps, time, and tokens; `--runs` for trends, `--json` for data |
 | `placido retro [issue]` | Suggestions for the project from a run, closed ones too; `--last N` reads the last N together |
-| `placido runs` / `placido log [run]` | The runs, and one run's events |
+| `placido runs` / `placido log [run]` | The runs, and one run's events. On a terminal the log is coloured: red failed, yellow needs work or waits, green went well or is clean (`findings=0`), cyan a start; `NO_COLOR=1` turns it off |
 | `placido config` | The resolved configuration and agent commands |
 | `placido mutate` | Used by agents: break one piece of code, run the tests, restore it |
 | `placido gate <gate>` | Used by agents: run a gate, recording a pass so placido does not repeat it |

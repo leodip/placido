@@ -2970,3 +2970,13 @@ ran:
   `review.done`, the follow-ups and their idents) then counts for the new agreement
   only, with no lookup to change. `placido stop <issue>` stops the placido working on
   a run, as Ctrl+C does.
+- The log is coloured on a terminal (2026-12-13). A `placido pr` round on Goiabada's
+  #1164 was a wall of `key=value` lines where `findings=0` and `verdict=merge` looked
+  like everything else. On a terminal the time, the keys and the progress lines are
+  dim; an event's name is red when something failed, yellow when it waits or asks,
+  green when it went well, cyan when something starts; and the values that say how
+  things went stand out: `findings`, `kept` and `blocking` green at 0 and yellow
+  (blocking red) above, an outcome, verdict or decision in its word's colour, `exit`
+  and `passed`, and counts such as `disputed` or `failed` only when there is one.
+  Never on a pipe or in `events.jsonl`, and `herdr pane read` gives text without it,
+  so the manager reads what it read before; `NO_COLOR` turns it off.

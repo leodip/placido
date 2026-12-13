@@ -83,7 +83,7 @@ class Run:
             with self.events_path.open("a", encoding="utf-8") as log:
                 log.write(json.dumps(record, ensure_ascii=False) + "\n")
             if self.echo is not None:
-                print(format_event(record), file=self.echo, flush=True)
+                print(format_event(record, colour=wants_colour(self.echo)), file=self.echo, flush=True)
         tell.told(self.path, record)
         return record
 
@@ -94,9 +94,9 @@ class Run:
         if self.echo is None:
             return
         minutes, secs = divmod(int(seconds), 60)
+        line = f"{time.strftime('%H:%M:%S')}  …             {label} ({minutes}:{secs:02d})" + (f": {said}" if said else "")
         with WRITING:
-            print(f"{time.strftime('%H:%M:%S')}  …             {label} ({minutes}:{secs:02d})"
-                  + (f": {said}" if said else ""), file=self.echo, flush=True)
+            print(_paint(DIM, line) if wants_colour(self.echo) else line, file=self.echo, flush=True)
 
     def step_dir(self, number: int, name: str) -> Path:
         path = self.path / "steps" / f"{number:02d}-{name}"
@@ -129,15 +129,109 @@ def read_events(path: Path) -> Iterator[dict[str, Any]]:
             yield event
 
 
-def format_event(event: Mapping[str, Any]) -> str:
-    """One readable line: time, event name, then its fields as key=value."""
+def format_event(event: Mapping[str, Any], colour: bool = False) -> str:
+    """One readable line: time, event name, then its fields as key=value.
+    With colour, the time and the keys are dim, and the name and the values that say
+    how things went stand out: red failed, yellow needs work or waits, green went well
+    or is clean, cyan something starts."""
 
     ts = str(event.get("ts", ""))
     clock = ts[11:19] if len(ts) >= 19 else ts
+    name = str(event.get("event", "?"))
+    pad = " " * (12 - len(name))
+    hue = _hue(event) if colour else None
+    if colour and clock:
+        clock = _paint(DIM, clock)
+    if hue:
+        name = _paint(hue, name)
     fields = " ".join(
-        f"{key}={_value(value)}" for key, value in event.items() if key not in ("ts", "event")
+        _field(key, value, colour) for key, value in event.items() if key not in ("ts", "event")
     )
-    return f"{clock}  {str(event.get('event', '?')).ljust(12)}  {fields}".rstrip()
+    return f"{clock}  {name}{pad}  {fields}".rstrip()
+
+
+def _field(key: str, value: Any, colour: bool) -> str:
+    if not colour:
+        return f"{key}={_value(value)}"
+    hue = _value_hue(key, value)
+    return _paint(DIM, f"{key}=") + (_paint(hue, _value(value)) if hue else _value(value))
+
+
+# ANSI colours for the log on a terminal.
+DIM, RED, GREEN, YELLOW, CYAN = "2", "31", "32", "33", "36"
+# The last part of an event's name, as in agent.quota_wait.
+FAILED = frozenset({"gave_up", "missing", "stalled", "chain_exhausted", "rejected", "unsalvaged"})
+WARY = frozenset({
+    "warning", "waiting", "wait", "quota_wait", "merge_waiting", "background_limit", "blocked", "asked",
+    "question", "retry", "nudge", "interrupted", "deferred", "stopped", "unverified", "over",
+})
+WENT_WELL = frozenset({"passed", "merged", "sealed", "committed", "fixed", "done"})
+# The words an outcome, verdict or decision is given in.
+WORDS = {
+    **dict.fromkeys(("success", "green", "passed", "merged", "done", "reviewed", "fixed", "clear", "merge", "pass"), GREEN),
+    **dict.fromkeys(("deferred", "respecified", "abandoned", "escalated", "skipped", "none", "fix-here",
+                     "request-changes", "concerns", "next round"), YELLOW),
+    **dict.fromkeys(("failed", "red", "conflict", "error", "agent-exited", "no-result", "invalid", "refusal",
+                     "auth", "interrupted", "timeout", "close"), RED),
+}
+WORDED = frozenset({"outcome", "verdict", "decision"})
+# Counts that are clean at nothing: green then, and yellow or red as soon as there is one.
+CLEAN_AT_NONE = {"findings": YELLOW, "kept": YELLOW, "blocking": RED}
+# Counts and lists that matter only when there is something: plain at nothing.
+TROUBLE = {
+    **dict.fromkeys(("disputed", "deferred", "escalated", "unverified", "left", "reopened", "conflicts", "new",
+                     "not-changed", "skipped"), YELLOW),
+    **dict.fromkeys(("failed", "problems"), RED),
+}
+
+
+def wants_colour(stream: TextIO | None) -> bool:
+    """Colour only on a terminal, and never when NO_COLOR is set (no-color.org)."""
+
+    if stream is None or os.environ.get("NO_COLOR"):
+        return False
+    try:
+        return stream.isatty()
+    except (AttributeError, ValueError):
+        return False
+
+
+def _paint(code: str, text: str) -> str:
+    return f"\033[{code}m{text}\033[0m"
+
+
+def _hue(event: Mapping[str, Any]) -> str | None:
+    tail = str(event.get("event", "")).rsplit(".", 1)[-1]
+    if str(event.get("outcome")) in WORDS:
+        return WORDS[str(event["outcome"])]
+    if tail == "end" and "exit" in event:
+        return GREEN if event["exit"] == 0 else RED
+    if tail.endswith("failed") or tail in FAILED:
+        return RED
+    if tail in WARY:
+        return YELLOW
+    if tail in WENT_WELL:
+        return GREEN
+    return CYAN if tail == "start" else None
+
+
+def _value_hue(key: str, value: Any) -> str | None:
+    """The colour of a value that says how something went, such as findings=0 or exit=1."""
+
+    if key in WORDED and isinstance(value, str):
+        return WORDS.get(value)
+    if key == "exit" and isinstance(value, int):
+        return GREEN if value == 0 else RED
+    if key == "passed" and isinstance(value, bool):
+        return GREEN if value else RED
+    if key == "fixed" and isinstance(value, int) and not isinstance(value, bool):
+        return GREEN if value else None
+    size = len(value) if isinstance(value, list) else value if isinstance(value, int) and not isinstance(value, bool) else None
+    if size is None:
+        return None
+    if key in CLEAN_AT_NONE:
+        return CLEAN_AT_NONE[key] if size else GREEN
+    return TROUBLE.get(key) if size else None
 
 
 def _value(value: Any) -> str:
