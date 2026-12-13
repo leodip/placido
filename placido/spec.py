@@ -91,6 +91,9 @@ def prompt(run_dir: Path, worktree: Path, settings: config.Config) -> str:
         " Placido ends the run as deferred"
         + (f" and posts what is above `{EVIDENCE}` on the issue." if record.get("issue_number") else "."),
     ]
+    from placido import respec
+
+    lines += respec.prompt_lines(run_dir)
     for run, event in deferred_before(run_dir):
         lines.append(
             f"- **Deferred before:** run {run.name} ended deferred: {event.get('trigger')}. Its reasons"

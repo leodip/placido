@@ -554,6 +554,21 @@ While a run works:
   CI, or a logout you have since fixed.
 - **`placido start` again** after a failed setup retries it in the same worktree,
   brought up to the base, once you have fixed the setup.
+- **`placido respec <issue> "<what changes>"`** changes the scope you agreed, at any
+  point before the merge: say what changes in your words. It stops the placido working
+  on the issue, if one is, ends its run as respecified, and starts a new run on the
+  same worktree, branch and pull request, with the interview again. The interview
+  starts from the earlier agreement, the branch and your words, and asks you to
+  confirm each earlier decision the change drops or changes, with what it covered;
+  the new agreement says of every earlier decision whether it is kept, changed or
+  dropped, and placido checks that none is left out. The agreement check reads it
+  against the earlier one, and the pull request shows the list to whoever merges.
+  Then `placido run` builds from the branch as it is, through the final gates, the
+  review and the same pull request. Rework a branch any other way, such as a brief to
+  an agent outside placido, and none of that happens: what an earlier decision covered
+  can be dropped without anyone seeing it.
+- **`placido stop <issue>`** stops the placido working on the issue, as Ctrl+C in its
+  pane does; `placido run` resumes it.
 
 Afterwards:
 
@@ -728,6 +743,8 @@ notes for these agents go in `.placido/notes/pr.md` (all of them), `scan.md`,
 | `placido review` | Reviews the change and delivers it, as `run` does at its end |
 | `placido pr <number>` | Reviews a contributor's pull request with two reviewers and a judge, then acts as you pick; resumes |
 | `placido merge [issue]` | Squash-merges a finished run's pull request, or says what is in the way |
+| `placido respec <issue> <what changes>` | Changes an agreed scope: the interview again, from the earlier agreement and the branch, then a new run on the same branch and pull request |
+| `placido stop <issue>` | Stops the placido working on the issue's run, as Ctrl+C in its pane does |
 | `placido decide <issue> <item> <decision>` | Records your decision on a review comment (`T3`) or follow-up (`F2`) a run left for you; the next `placido run` acts on it |
 | `placido close [issue]` | Teardown, worktree, and workspace removed, base pulled, merged branch deleted; `--force` discards changes |
 | `placido status` | Every issue in progress, those needing you first |

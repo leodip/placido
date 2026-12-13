@@ -127,8 +127,8 @@ def took(run_dir: Path, record: dict[str, Any]) -> float | None:
 def told(run_dir: Path, record: dict[str, Any]) -> None:
     """Start the user's notify command for an event worth telling; never raises."""
 
-    if record.get("event") not in MILESTONES:
-        return
+    if record.get("event") not in MILESTONES or record.get("carried_from"):
+        return  # a respecified run's copy of what its earlier run did, told then (placido/respec.py)
     user = _user()
     if not user or not user.notify_command:
         return

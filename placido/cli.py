@@ -16,6 +16,7 @@ from placido import close as closing
 from placido import retro as retrospect
 from placido import decide as deciding
 from placido import merge as merging
+from placido import respec
 from placido import settle
 from placido.herdr import Herdr, HerdrError
 
@@ -189,6 +190,13 @@ def cmd_spec(args: argparse.Namespace) -> int:
     if found is None:
         return 1
     _, settings, path, created = found
+    return _specify(args, settings, path, created)
+
+
+def _specify(args: argparse.Namespace, settings: config.Config, path: Path, created: dict) -> int:
+    """The interview, its checks and the vet, then the seal: of a new issue, or of one
+    respecified (placido/respec.py), whose prompt and checks say so."""
+
     folder = spec.issue_dir(path)
     if _refuse_deferred(path):
         return 1
@@ -203,7 +211,7 @@ def cmd_spec(args: argparse.Namespace) -> int:
     worktree = Path(created["path"])
     task = spec.prompt(path, worktree, settings)
     vetter = settings.roles["vet"].agent
-    check = vet.spec_check(folder, settings, lambda: vet.vet(runner, vetter, path, worktree))
+    check = vet.spec_check(folder, settings, lambda: vet.vet(runner, vetter, path, worktree), respec.earlier(path))
     try:
         result = runner("spec", agent, task, interactive=True, check=check)
     except HerdrError as error:
@@ -714,6 +722,63 @@ def cmd_decide(args: argparse.Namespace) -> int:
     return 0
 
 
+def cmd_respec(args: argparse.Namespace) -> int:
+    """Change an issue's agreed scope: end its run as respecified, and start the one that
+    takes over its worktree, branch and pull request with the interview again
+    (placido/respec.py). A placido at work on the run is stopped first."""
+
+    try:
+        root = start.project_root(Path.cwd())
+        settings = config.load(config.find_config(root))
+        runs_root = runlog.runs_dir()
+        old = runlog.resolve_run(args.run, runs_root) if args.run else start.find_run(
+            root, runs_root, args.issue, unready=True)
+    except (start.StartError, config.ConfigError) as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    words = " ".join(args.direction).strip()
+    record = runlog.read_record(old)
+    try:
+        repo = start.origin_repo(root)
+        hub = github.GitHub(repo, root) if repo else None
+        respec.refusal(old, words, hub.is_open if hub else None)  # before stopping anything
+        stopped = respec.stop(old)
+        if stopped:
+            print(f"placido (pid {stopped}) was working on {old.parent.name}; it has stopped.")
+        try:
+            text = issues.resolve(str(record.get("issue_source") or old.parent.name), root, repo).text
+        except issues.IssueError:
+            text = None  # the issue as the earlier run read it
+        with driver.Lock(old):
+            run = respec.begin(old, words, runs_root, text, hub.is_open if hub else None)
+    except (respec.RespecError, driver.RunError, github.GitHubError) as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    print(f"run {old.parent.name}/{old.name} ended respecified; run {run.path.name} takes over its worktree"
+          f"{', branch and pull request' if runlog.last_event(run.path, 'pr.opened') else ' and branch'}."
+          f"\nThe earlier agreement is in {respec.earlier(run.path)}. The interview starts from it.\n")
+    created = runlog.last_event(run.path, "worktree.created") or {}
+    again = argparse.Namespace(run=str(run.path), agent=args.agent, model=args.model, effort=args.effort)
+    return _specify(again, settings, run.path, created)
+
+
+def cmd_stop(args: argparse.Namespace) -> int:
+    """Stop the placido working on an issue's run, as Ctrl+C in its pane does."""
+
+    try:
+        root = start.project_root(Path.cwd())
+        runs_root = runlog.runs_dir()
+        path = runlog.resolve_run(args.run, runs_root) if args.run else start.find_run(
+            root, runs_root, args.issue, unready=True)
+        stopped = respec.stop(path)
+    except (start.StartError, respec.RespecError) as error:
+        print(f"placido: {error}", file=sys.stderr)
+        return 1
+    print(f"placido (pid {stopped}) has stopped; `placido run` resumes {path.parent.name}" if stopped
+          else f"no placido is working on {path.parent.name}")
+    return 0
+
+
 def cmd_close(args: argparse.Namespace) -> int:
     """Clean up an issue: teardown, its worktree and workspace, then the base pulled and
     the branch deleted once its work is merged."""
@@ -1110,6 +1175,19 @@ def build_parser() -> argparse.ArgumentParser:
     choose.add_argument("decision", nargs="+", help="what you decided, in a sentence: the agents act on it")
     choose.add_argument("--run", help="a run as `placido runs` lists it, instead of the issue's latest")
     choose.set_defaults(func=cmd_decide)
+    rescope = commands.add_parser(
+        "respec", help="change an issue's agreed scope: the interview again, from the earlier agreement and the"
+        " branch, then a new run on the same branch and pull request"
+    )
+    rescope.add_argument("issue", help="the issue, in full or by a unique prefix")
+    rescope.add_argument("direction", nargs="+", help="what changes, in your words: the interview starts from it")
+    rescope.add_argument("--run", help="a run as `placido runs` lists it, instead of the issue's latest")
+    _override_options(rescope)
+    rescope.set_defaults(func=cmd_respec)
+    halt = commands.add_parser("stop", help="stop the placido working on an issue's run, as Ctrl+C in its pane does")
+    halt.add_argument("issue", help="the issue, in full or by a unique prefix")
+    halt.add_argument("--run", help="a run as `placido runs` lists it, instead of the issue's latest")
+    halt.set_defaults(func=cmd_stop)
     shut = commands.add_parser(
         "close", help="clean up an issue: teardown, worktree, workspace (the branch stays)"
     )

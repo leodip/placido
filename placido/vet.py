@@ -16,7 +16,7 @@ import re
 from pathlib import Path
 from typing import Callable
 
-from placido import config, spec
+from placido import config, respec, spec
 from placido.step import Step
 
 SKILL = Path(__file__).resolve().parent.parent / "skills" / "vet" / "SKILL.md"
@@ -53,6 +53,7 @@ def prompt(run_dir: Path, worktree: Path, folder: Path) -> str:
         f"- **The code:** {worktree}. Read it; change nothing.",
         f"- **Project notes for this role:** {notes if notes.is_file() else 'none'}",
         f"- **Write:** {folder / FILE}.",
+        *respec.vet_lines(run_dir),
     ]
     return "\n".join(lines) + "\n"
 
@@ -97,12 +98,13 @@ def vet(runner: Step, agent: config.AgentSpec, run_dir: Path, worktree: Path) ->
 
 
 def spec_check(
-    folder: Path, settings: config.Config, vetter: Callable[[], list[str]]
+    folder: Path, settings: config.Config, vetter: Callable[[], list[str]], set_aside: Path | None = None,
 ) -> Callable[[Path], list[str]]:
     """The spec step's check: the agreement's own checks, then, the first time they
     pass, the vet. Once is enough: its findings go to the interview, and what the
     interview settles with the user is the user's to seal. A deferral has no agreement
-    to check, only its own shape."""
+    to check, only its own shape. set_aside: the agreement a respecified run replaces,
+    whose every decision the new one must account for (placido/respec.py)."""
 
     vetted = False
 
@@ -111,7 +113,7 @@ def spec_check(
         deferred = spec.deferral(result)
         if deferred is not None:
             return spec.deferral_problems(deferred)
-        problems = spec.check(folder, settings)
+        problems = spec.check(folder, settings) + respec.check(folder, set_aside)
         if problems or vetted:
             return problems
         vetted = True

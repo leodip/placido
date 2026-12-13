@@ -115,6 +115,7 @@ class Hooks(unittest.TestCase):
         run = runlog.Run(self.run_dir)
         run.event("gate.start", gate="unit")
         run.event("pr.opened", url="https://example.invalid/pull/1")
+        run.event("pr.opened", url="https://example.invalid/pull/1", carried_from="2026-12-08T171706")  # a respec's copy
         tell.told(self.run_dir, {"event": "notify", "title": "CI is red", "body": "see the log"})
         deadline = time.monotonic() + 5
         while time.monotonic() < deadline and (not seen.is_file() or len(seen.read_text().splitlines()) < 2):

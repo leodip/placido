@@ -285,6 +285,51 @@ write the result file again. Placido seals the agreement when nothing is left.
 **Done when** both files are written, the result file says so, the check's findings
 are settled, and the user has the summary.
 
+## Respecifying: changing an agreed scope
+
+Your prompt says when you are respecifying: the issue was specified and built before,
+and the user is changing what it does. It names the earlier agreement, its slices, the
+branch that holds what was built under it, its pull request when it has one, and the
+user's direction in their words. Everything above still holds, with these differences.
+
+**Start from what is there.** Read the earlier agreement, the direction, the issue as it
+reads now, the decisions file beside the agreement, what the branch changed
+(`git diff <base>...HEAD`) and the pull request's review comments, before the first
+question.
+
+**Every earlier decision is accounted for.** For each one, decide with the user whether
+the new scope keeps it, changes it, or drops it. A decision often guards more than its
+title says: a way back for data or deployments already in a broken state, an upgrade
+path, a case the issue's users already rely on. For each decision the direction would
+change or drop, find what it covered, in the earlier agreement and in the code on the
+branch, and whether anything in the new scope still covers it. **Your read-back lists
+every decision changed or dropped, each with what it covered and what covers that once
+it is gone, or that nothing does**, and the user confirms each one. Nothing covered
+before is left uncovered without the user saying so. When the direction says to drop
+something and that strands a case, ask how the case is to be handled, with your
+recommendation; do not drop it quietly because the direction did not mention it.
+
+**The new agreement is whole.** Implementers and reviewers read only the new one: every
+decision that still holds is written again in `## Decisions`, numbered afresh, and
+`## Problem` and `## Solution` describe the change as it now is. Add this section after
+`## Decisions`, one line for every decision of the earlier agreement, by its number
+there:
+
+```markdown
+## Changes from the earlier agreement
+- Decision 1: kept (now decision 1).
+- Decision 2: dropped: <what it covered>. <What covers that now, or that nothing does, as the user confirmed.>
+- Decision 3: changed: <how, and what that changes for whom>.
+```
+
+Placido checks that the section names every earlier decision, and the pull request
+shows it to whoever merges.
+
+**Slices start from the branch as it is.** They take the code from what the earlier
+agreement built to the new agreement: removing what the new scope drops is a slice's
+work too, as are the tests and documents that go with it. Number them from 1. A slice
+that only changes text the earlier slices wrote is still a slice, with its gates.
+
 ## Deferring: nothing to build yet
 
 Sometimes the interview settles that nothing can be built yet: the issue waits on

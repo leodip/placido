@@ -38,6 +38,16 @@ Change nothing in the code or the agreement.
 5. **What the slices need that nothing decided:** an interface, a schema, a wire
    format or a security property a slice must choose, which the agreement leaves
    open. A run would have to stop and ask.
+6. **An agreement that replaces another.** When your prompt names an earlier
+   agreement, the branch holds what was built under it. Read its decisions against
+   the new agreement's `## Changes from the earlier agreement` section: for each one
+   changed or dropped, find what it covered, in the earlier agreement and in the code
+   on the branch (a way back for data or deployments already in a broken state, an
+   upgrade path, a case users rely on), and whether the new agreement still covers it
+   or says that nothing does and the user agreed. A case covered before and covered by
+   nothing now, unsaid, is a finding: name the case, the earlier decision, and what
+   the new agreement or its slices remove. So is a line of that section that says
+   "kept" of a decision the new agreement no longer holds.
 
 Read the project's own instructions first (`AGENTS.md` or `CLAUDE.md`, its standards,
 its ADRs, and the role notes your prompt names), so you judge by its conventions.

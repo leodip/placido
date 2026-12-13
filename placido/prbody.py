@@ -56,6 +56,7 @@ def build(run_dir: Path, folded: list[int]) -> str:
         lines += ["## Release notes", "", f"What upgrading asks of the people who run the project:"
                   f" [the release notes comment]({noted.get('url')}).", ""]
     lines += _decisions(agreement, run_dir, events)
+    lines += _respecified(agreement, run_dir)
     lines += _review(run_dir)
     lines += review_comments(events)
     lines += _follow_ups(events)
@@ -183,6 +184,19 @@ def _decisions(agreement: str, run_dir: Path, events: list[dict[str, Any]]) -> l
     if during:
         lines += ["", "Decided during the run:", ""] + [f"- {item}" for item in during]
     return lines + [""]
+
+
+def _respecified(agreement: str, run_dir: Path) -> list[str]:
+    """What became of the earlier agreement's decisions, when the issue was respecified:
+    whoever merges sees what the new scope dropped (Goiabada #1162, 2026-12-12)."""
+
+    from placido import respec
+
+    changes = section(agreement, respec.CHANGES)
+    if not changes or not respec.of(run_dir):
+        return []
+    return [f"## {respec.CHANGES}", "", "The scope changed after this pull request was first built; each"
+            " decision of the agreement it was built on:", "", changes, ""]
 
 
 def _review(run_dir: Path) -> list[str]:

@@ -712,10 +712,20 @@ def _save_logs(github: GitHub, folder: Path, failed: list[dict[str, Any]]) -> li
 
 
 def _post_release_notes(github: GitHub, run: runlog.Run, pr_number: int) -> None:
-    """The agreement's release notes as a comment on the pull request; once."""
+    """The agreement's release notes as a comment on the pull request; once. A run that
+    respecified the issue (placido/respec.py) edits the earlier run's comment instead:
+    what that said was for the earlier agreement."""
 
     text = prbody.release_notes(run.path)
-    if text and not runlog.last_event(run.path, "release_notes.posted"):
+    posted = runlog.last_event(run.path, "release_notes.posted")
+    if posted and posted.get("carried_from"):
+        body = run.path / "release-notes-comment.md"
+        body.write_text(text or "The change was respecified, and asks nothing any more of the people who run the"
+                        " project: the release notes posted here before no longer apply.\n", encoding="utf-8")
+        github.edit_comment(str(posted["url"]), body)
+        run.event("release_notes.posted", url=posted["url"], on=f"pr {pr_number}", edited=True)
+        return
+    if text and not posted:
         body = run.path / "release-notes-comment.md"
         body.write_text(text, encoding="utf-8")
         run.event("release_notes.posted", url=github.comment("pr", pr_number, body), on=f"pr {pr_number}")

@@ -2947,3 +2947,26 @@ ran:
   idle under it. `placido pr 1158`'s scan was prompted into the question, nudged, and
   given up on with no result. A screen that shows one of the trust questions placido
   answers is now a dialog by itself, so it is answered before any prompt.
+- `placido respec`: a change of scope goes through placido (2026-12-12). Goiabada
+  #1162: #1033's agreement gave installations whose console client was already public
+  a way back (its decisions 2 and 11); after the run's pull request was green, the
+  user narrowed the scope in a chat with the manager, whose brief "superseded the
+  previous agreement", and an agent outside placido rewrote the branch overnight. The
+  brief dropped both ways back without saying so, nothing checked the rewrite against
+  an agreement, and it was merged by hand; the pre-release check found the stranded
+  installations. Placido had no way to reopen an agreed scope, which is why the manager
+  improvised. `placido respec <issue> <direction>` stops a placido at work on the run,
+  ends it as respecified, sets its agreement aside in the issue folder's
+  `superseded/<run>/` with the direction, and starts a new run of the issue that takes
+  over its worktree, branch and pull request (the pull request, its release notes
+  comment, issue notes, the user's decisions on comments and the comment passes it
+  finished are carried over, marked `carried_from`, and not told again). Its interview
+  starts from the earlier agreement, the branch and the direction; the new agreement
+  says of every earlier decision whether it is kept, changed or dropped (placido
+  checks none is left out), the read-back lists each one changed or dropped with what
+  it covered, the vet reads it against the earlier one, and the pull request shows the
+  list. Its slices take the branch from where it is to the new agreement. A new run
+  rather than the same one: everything a run counts (slices from 1, the final gates,
+  `review.done`, the follow-ups and their idents) then counts for the new agreement
+  only, with no lookup to change. `placido stop <issue>` stops the placido working on
+  a run, as Ctrl+C does.
