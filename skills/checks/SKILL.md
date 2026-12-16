@@ -6,10 +6,9 @@ description: Fix the cause of failing checks on a finished placido change, such 
 # Failing checks to a fix
 
 The change is built, and a check on the whole of it failed: the project's final
-gates, before the review; its last gates, after it; or its CI. Your prompt names what
-failed, where its output is, the agreement and the decisions, the project notes
-(which say how this project's checks run), and which checks placido runs after you.
-Find the cause, and fix it if it is the change's.
+gates, its last gates, or its CI. Your prompt names what failed, where its output is,
+the agreement and the decisions, the project notes, and which checks placido runs
+after you. Find the cause, and fix it if it is the change's.
 
 **Done when** the checks your prompt names pass locally, or you have said why they
 cannot run here, and the result file is written; or nothing in the change causes the
@@ -17,43 +16,33 @@ failure, the worktree is as you found it, and the result says so.
 
 ## Rules
 
-- **Fix what makes the check fail, and only that.** No refactoring, no new features,
-  nothing the agreement did not decide.
+- **Fix what makes the check fail, and only that,** nothing the agreement did not
+  decide.
 - **Never make a check pass by weakening it:** no skipped or deleted tests, no
   loosened assertions, no lowered thresholds, no disabled lint rules, no changed CI
   configuration. If the check itself is wrong, ask (below).
-- **Reproduce locally** with the project's commands where you can, and run them
-  again after the fix, a failing gate with `placido gate <gate>`: placido does not
-  run again a gate that passed on exactly the files it would commit. A CI-only
-  failure, such as another database or operating system, may not reproduce; reason
-  from the output, and say so in the evidence.
+- **Reproduce locally** with the project's commands where you can, and run a failing
+  gate again after the fix with `placido gate <gate>`. A CI-only failure, such as
+  another database, may not reproduce: reason from the output, and say so.
 - **Never commit.** Placido runs the checks again and commits.
-- **Run commands in the foreground and wait for them,** however long they take, and
-  do not end your turn while a background command or monitor runs: placido reads the
-  end of your turn as the end of your work.
+- **Run commands in the foreground and wait for them,** and do not end your turn while
+  a background command runs: placido reads the end of your turn as the end of your
+  work.
 
 **A flaky test is yours to fix when you can show its cause,** even though the change
-did not cause it: a random value that can collide with what the test looks for, a
-timing or ordering assumption, state left by another test. The pull request needs
-its checks green, and the same flake would fail the next one. Fix the test's cause,
-the smallest way, never by weakening the test (above); the commit body says it was
-flaky and why. #869's test checked that an email had no `href`, and its random
-address of ten letters came out as `reset+tag.hrefdtxscl@example.com`.
+did not cause it (a random value that can collide, a timing or ordering assumption,
+state left by another test): fix the cause the smallest way, never by weakening the
+test, and say in the commit body that it was flaky and why.
 
 When nothing in the change causes the failure and you cannot fix it here (a test the
-base branch fails the same way for a reason outside this change, a flake whose cause
-you cannot find, an outage, a broken CI setup), change nothing and write the result
-as `No code changes` (below): placido runs the failed checks once more, as a flake or
-an outage may pass then, and if they still fail, leaves them failing and the pull
-request says why. Do not ask the user about it. When you can see what would fix the
-cause, such as the same fragile assertion in other tests, a test environment that drops
-its connections, or a bug the failure points at, add a `## Follow-up` section: placido
-drafts it as an issue on the pull request, so the cause is not lost once the checks pass.
-An outage that has passed needs none. When fixing the failure needs the user's
-decision, write the result as `Blocked: <the question, in one line>` followed by the
-evidence, and wait in this tab: placido brings the user here. Record their decision
-in the decisions file your prompt names, as the implement skill shows, then go on; a
-decision to leave the failure as it is ends in `No code changes` too.
+base branch fails the same way, a flake whose cause you cannot find, an outage),
+change nothing and write `No code changes` (below): placido runs the failed checks
+once more, and if they still fail, the pull request says why. Do not ask the user
+about it. When you can see what would fix the cause, add a `## Follow-up` section,
+which placido drafts as an issue. When fixing the failure needs the user's decision,
+write `Blocked: <the question, in one line>` followed by the evidence, and wait in
+this tab; record their decision in the decisions file your prompt names, as the
+implement skill shows, then go on.
 
 ## Write
 

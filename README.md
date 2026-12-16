@@ -226,11 +226,12 @@ last  = []                           # last of all, on the code the pull request
 fix   = ["unit"]                     # before a fix is committed; the slice gates when left out
 ```
 
-A project in a hurry can keep its slices to the quick checks, `slice = ["build",
-"lint"]`, and run every test once in `final`: a slice's implementer still runs the
-tests it wrote, and a test another slice broke shows before the review, where a fixer
-gets it. Name the tests in `fix` then, so that a fix made after the review (for a
-finding, a review comment, a follow-up) is still tested before placido commits it.
+A project whose CI runs every test can gate nothing per slice and check the whole
+change once, at the end: `slice = []`, `final = ["build", "lint", "unit"]`, and the
+slower tiers left to CI. A slice's implementer still runs the tests it writes,
+narrowed, and a test another slice broke shows in the final gates, where a fixer gets
+it. Name the same checks in `fix` then, so that a fix made after the review (for a
+finding, a review comment, a follow-up) is still checked before placido commits it.
 
 The spec may give a slice gates of its own, beside `slice`. `slice_extra` says which:
 `slice_extra = ["data"]` lets a slice add `data`, with any arguments, and nothing else,

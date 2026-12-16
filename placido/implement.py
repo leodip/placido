@@ -125,6 +125,13 @@ def prompt(run_dir: Path, worktree: Path, entry: dict[str, Any], settings: confi
     folder = spec.issue_dir(run_dir)
     notes = worktree / NOTES
     gates = gates_for(entry, settings, run_dir)
+    gate_line = (
+        f"- **Gates for this slice:** {', '.join(gates)}. Each is a command below, with any arguments"
+        " after its name. Run each with `placido gate <gate>` once your work is done: placido commits"
+        " only when they all pass." if gates else
+        "- **Gates for this slice:** none. Run the tests you write, narrowed; placido checks the whole"
+        " change once every slice is in."
+    )
     lines = [
         f"# Implement slice {entry['id']}: {entry['title']}",
         "",
@@ -135,10 +142,7 @@ def prompt(run_dir: Path, worktree: Path, entry: dict[str, Any], settings: confi
         f"- **Code:** the worktree you are in, {worktree}. Change it; do not commit.",
         subject_line(),
         f"- **Tests first:** {'yes' if settings.test_first else 'no, write them after the code'}.",
-        f"- **Gates for this slice:** {', '.join(gates) or 'none'}. Each is a command below, with any"
-        " arguments after its name. Run each with `placido gate <gate>` once your work is done:"
-        " placido commits only when they all pass, and runs again only those whose files changed"
-        " since they passed.",
+        gate_line,
         f"- **Project notes for this role:** {notes if notes.is_file() else 'none'}",
         decisions.prompt_line(run_dir),
     ]
@@ -151,8 +155,10 @@ def prompt(run_dir: Path, worktree: Path, entry: dict[str, Any], settings: confi
     if settings.mutations:
         lines.append(
             f"- **Mutations:** at least {settings.mutations} killed, aimed at the riskiest behavior of"
-            " this slice, with `placido mutate <file> --replace \"<old>\" --with \"<new>\" --"
-            f" <narrow test command>`. {PROSE}"
+            " this slice (conditions, boundaries, error paths, security checks), each a plausible bug,"
+            " with `placido mutate <file> --replace \"<old>\" --with \"<new>\" -- <narrow test command>`:"
+            " it breaks the text, runs the tests and restores the file. A survivor needs a stronger test,"
+            f" or a reason in your evidence why it does not change behavior. {PROSE}"
         )
     menu = config.command_menu(settings)
     return "\n".join(lines) + "\n\n" + (menu or "The project defines no commands.\n")
